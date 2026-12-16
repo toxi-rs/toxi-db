@@ -1,0 +1,134 @@
+//! Schema inspection for the supported backends.
+
+use crate::{ColumnSchema, ColumnType, DatabaseType, Result, TableSchema};
+use async_trait::async_trait;
+use sqlx::AnyPool;
+
+/// Trait for inspecting database schema
+#[async_trait]
+pub trait DbInspector: Send + Sync {
+    /// Get the schema for a specific table
+    async fn get_table_schema(&self, table_name: &str) -> Result<Option<TableSchema>>;
+    
+    /// List all user tables in the database
+    async fn list_tables(&self) -> Result<Vec<String>>;
+}
+
+pub(crate) struct GenericInspector {
+    pub(crate) pool: AnyPool,
+    pub(crate) db_type: DatabaseType,
+}
+
+#[async_trait]
+impl DbInspector for GenericInspector {
+    async fn list_tables(&self) -> Result<Vec<String>> {
+        let sql = match self.db_type {
+            DatabaseType::Postgres => "SELECT tablename::text FROM pg_catalog.pg_tables WHERE schemaname = 'public' AND tablename != '_migrations'",
+            DatabaseType::MySql => "SELECT table_name FROM information_schema.tables WHERE table_schema = DATABASE() AND table_name != '_migrations'",
+            DatabaseType::Sqlite => "SELECT name FROM sqlite_master WHERE type='table' AND name != '_migrations' AND name != 'sqlite_sequence'",
+        };
+        
+        let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
+        let mut tables = Vec::new();
+        for row in rows {
+            use sqlx::Row;
+            // Use positional indexing for consistency across drivers
+            let name: String = row.try_get(0)?;
+            tables.push(name);
+        }
+        Ok(tables)
+    }
+
+    async fn get_table_schema(&self, table_name: &str) -> Result<Option<TableSchema>> {
+        // Implement detailed column inspection here.
+        // For Postgres: information_schema.columns
+        // For SQLite: PRAGMA table_info(table_name)
+        
+        match self.db_type {
+            DatabaseType::Sqlite => {
+                let sql = format!("PRAGMA table_info({})", table_name);
+                let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+                if rows.is_empty() { return Ok(None); }
+                
+                let mut columns = Vec::new();
+                for row in rows {
+                    use sqlx::Row;
+                    let name: String = row.try_get("name")?;
+                    let ty_str: String = row.try_get("type")?;
+                    let notnull: i32 = row.try_get("notnull")?;
+                    let pk: i32 = row.try_get("pk")?;
+                    
+                    columns.push(ColumnSchema {
+                        name,
+                        ty: self.parse_sqlite_type(&ty_str),
+                        nullable: notnull == 0,
+                        primary_key: pk > 0,
+                        default: None, // Simplified
+                    });
+                }
+                Ok(Some(TableSchema {
+                    name: table_name.to_string(),
+                    columns,
+                }))
+            },
+            _ => {
+                // Implement for PG/MySQL similarly using information_schema
+                // Use parameterized query to prevent SQL injection
+                // Cast columns to TEXT to help Any driver with type mapping
+                let sql = "SELECT column_name::text, data_type::text, is_nullable::text 
+                     FROM information_schema.columns 
+                     WHERE table_name = $1 AND table_schema = current_schema()";
+                let rows = sqlx::query(sql)
+                    .bind(table_name)
+                    .fetch_all(&self.pool)
+                    .await?;
+                if rows.is_empty() { return Ok(None); }
+
+                let mut columns = Vec::new();
+                for row in rows {
+                    use sqlx::Row;
+                    // Use positional indexing - Any driver doesn't support named columns for all backends
+                    let name: String = row.try_get(0)?;
+                    let ty_str: String = row.try_get(1)?;
+                    let nullable: String = row.try_get(2)?;
+                    
+                    columns.push(ColumnSchema {
+                        name,
+                        ty: self.parse_pg_type(&ty_str),
+                        nullable: nullable == "YES",
+                        primary_key: false, // Would need separate query for PKs in PG
+                        default: None,
+                    });
+                }
+                Ok(Some(TableSchema {
+                    name: table_name.to_string(),
+                    columns,
+                }))
+            }
+        }
+    }
+}
+
+impl GenericInspector {
+    fn parse_sqlite_type(&self, ty: &str) -> ColumnType {
+        let ty = ty.to_uppercase();
+        if ty.contains("INT") { ColumnType::BigInt }
+        else if ty.contains("CHAR") { ColumnType::Text }
+        else if ty.contains("TEXT") { ColumnType::Text }
+        else if ty.contains("REAL") || ty.contains("DOUB") { ColumnType::Float }
+        else if ty.contains("BOOL") { ColumnType::Boolean }
+        else { ColumnType::Text }
+    }
+
+    fn parse_pg_type(&self, ty: &str) -> ColumnType {
+        let ty = ty.to_lowercase();
+        if ty.contains("bigint") { ColumnType::BigInt }
+        else if ty.contains("integer") { ColumnType::Int }
+        else if ty.contains("boolean") { ColumnType::Boolean }
+        else if ty.contains("timestamp") { ColumnType::DateTime }
+        else if ty.contains("json") { ColumnType::Json }
+        else if ty.contains("uuid") { ColumnType::Uuid }
+        else if ty.contains("double") || ty.contains("numeric") { ColumnType::Float }
+        else { ColumnType::Text }
+    }
+}
