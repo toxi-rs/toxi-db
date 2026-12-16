@@ -237,17 +237,10 @@ impl MigrationManager {
 
         let timestamp = chrono::Utc::now().timestamp();
         
-        // Use database-specific placeholder syntax
-        let query_sql = match db.db_type() {
-            crate::DatabaseType::Postgres => "INSERT INTO _migrations (version, applied_at) VALUES ($1, $2)",
-            crate::DatabaseType::MySql => "INSERT INTO _migrations (version, applied_at) VALUES (?, ?)",
-            crate::DatabaseType::Sqlite => "INSERT INTO _migrations (version, applied_at) VALUES (?, ?)",
-        };
-        
-        let query = sqlx::query(query_sql)
+        let query = crate::query("INSERT INTO _migrations (version, applied_at) VALUES (?, ?)")
             .bind(version)
             .bind(timestamp);
-        db.execute_query(query).await
+        db.execute_sql(query).await
             .map(|_| ())
             .map_err(|e| {
                 eprintln!("[WARN] Migration tracking failed for '{}': {}", version, e);
@@ -261,15 +254,8 @@ impl MigrationManager {
         db: &impl crate::Database,
         version: &str,
     ) -> crate::Result<()> {
-        // Use database-specific placeholder syntax
-        let query_sql = match db.db_type() {
-            crate::DatabaseType::Postgres => "DELETE FROM _migrations WHERE version = $1",
-            crate::DatabaseType::MySql => "DELETE FROM _migrations WHERE version = ?",
-            crate::DatabaseType::Sqlite => "DELETE FROM _migrations WHERE version = ?",
-        };
-        
-        let query = sqlx::query(query_sql).bind(version);
-        db.execute_query(query).await
+        let query = crate::query("DELETE FROM _migrations WHERE version = ?").bind(version);
+        db.execute_sql(query).await
             .map(|_| ())
             .map_err(|e| {
                 eprintln!("[WARN] Migration revert failed for '{}': {}", version, e);
@@ -531,6 +517,17 @@ mod tests {
         }
         async fn begin_transaction(&self) -> Result<DbTransaction> {
             unimplemented!()
+        }
+        async fn execute_sql(&self, query: crate::SqlQuery<'_>) -> Result<u64> {
+            let sql = crate::dialect::translate(query.sql(), self.db_type).into_owned();
+            self.executed_sql.lock().await.push(sql);
+            Ok(0)
+        }
+        async fn fetch_all_sql(&self, _query: crate::SqlQuery<'_>) -> Result<Vec<AnyRow>> {
+            Ok(vec![])
+        }
+        async fn fetch_one_sql(&self, _query: crate::SqlQuery<'_>) -> Result<Option<AnyRow>> {
+            Ok(None)
         }
         async fn execute_query<'q>(
             &self,

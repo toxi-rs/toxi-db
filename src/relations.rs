@@ -36,6 +36,8 @@ where
             C::table_name(),
             self.foreign_key,
         );
+        let query = crate::dialect::translate(&query, db.db_type()).into_owned();
+        #[allow(deprecated)]
         let rows = db
             .fetch_all(sqlx::query(&query).bind(self.parent_id))
             .await?;
@@ -76,11 +78,13 @@ where
             placeholders
         );
 
+        let query = crate::dialect::translate(&query, db.db_type()).into_owned();
         let mut sql_query = sqlx::query(&query);
         for parent_id in parent_ids {
             sql_query = sql_query.bind(*parent_id);
         }
 
+        #[allow(deprecated)]
         let rows = db.fetch_all(sql_query).await?;
         let mut grouped = HashMap::<i64, Vec<C>>::new();
         for parent_id in parent_ids {
@@ -130,6 +134,8 @@ where
             C::table_name(),
             self.foreign_key,
         );
+        let query = crate::dialect::translate(&query, db.db_type()).into_owned();
+        #[allow(deprecated)]
         let row = db
             .fetch_one(sqlx::query(&query).bind(self.parent_id))
             .await?;
@@ -169,11 +175,13 @@ where
             placeholders
         );
 
+        let query = crate::dialect::translate(&query, db.db_type()).into_owned();
         let mut sql_query = sqlx::query(&query);
         for parent_id in parent_ids {
             sql_query = sql_query.bind(*parent_id);
         }
 
+        #[allow(deprecated)]
         let rows = db.fetch_all(sql_query).await?;
         let mut grouped = HashMap::<i64, Option<C>>::new();
         for parent_id in parent_ids {
@@ -234,11 +242,13 @@ where
             placeholders
         );
 
+        let query = crate::dialect::translate(&query, db.db_type()).into_owned();
         let mut sql_query = sqlx::query(&query);
         for fk_value in foreign_key_values {
             sql_query = sql_query.bind(*fk_value);
         }
 
+        #[allow(deprecated)]
         let rows = db.fetch_all(sql_query).await?;
         let mut grouped = HashMap::<i64, Option<P>>::new();
 

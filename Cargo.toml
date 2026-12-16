@@ -1,6 +1,6 @@
 [package]
 name = "toxi-db"
-version = "3.1.1"
+version = "3.2.0"
 edition = "2021"
 authors = ["Meshack Bahati Ouma <bahatikylemeshack@gmail.com>"]
 description = "Database ORM with relationships and migrations for Toxi"
@@ -16,7 +16,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.145"
 sqlx = { version = "0.8.2", features = [
     "runtime-tokio", 
-    "tls-native-tls", 
+    "tls-rustls-ring-native-roots",
     "postgres", 
     "mysql", 
     "sqlite", 
@@ -35,3 +35,4 @@ tokio = { version = "1.42.0", features = ["full"] }
 
 [dev-dependencies]
 tempfile = "3.13"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

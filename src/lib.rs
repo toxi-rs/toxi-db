@@ -70,6 +70,9 @@ pub use relations::{BelongsTo, HasMany, HasOne};
 pub mod schema;
 pub use schema::{TableSchema, ColumnSchema, ColumnType};
 
+/// SQL dialect translation (placeholders, type names, idioms).
+pub mod dialect;
+
 /// Optional query result caching
 pub mod cache;
 pub use cache::QueryCache;
@@ -184,6 +187,77 @@ impl PoolOptions {
     }
 }
 
+
+/// A SQL statement and its bind values, kept apart until the backend is known.
+///
+/// `sqlx::query()` bakes the SQL string into the query object, which leaves no
+/// chance to rewrite `?` placeholders for PostgreSQL. [`SqlQuery`] holds the
+/// text and the binds separately and runs them through [`dialect::translate`]
+/// at execution time, so one statement works on every backend.
+///
+/// ```no_run
+/// # async fn demo(db: &dyn toxi_db::Database) -> toxi_db::Result<()> {
+/// use toxi_db::Database;
+/// let rows = db
+///     .fetch_all_sql(toxi_db::query("SELECT id FROM users WHERE role = ?").bind("admin"))
+///     .await?;
+/// # let _ = rows;
+/// # Ok(())
+/// # }
+/// ```
+pub struct SqlQuery<'q> {
+    sql: String,
+    args: sqlx::any::AnyArguments<'q>,
+    /// The first bind that failed to encode, surfaced when the query runs.
+    encode_error: Option<sqlx::Error>,
+}
+
+impl Debug for SqlQuery<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SqlQuery").field("sql", &self.sql).finish()
+    }
+}
+
+/// Start a [`SqlQuery`] from a statement written in the portable dialect
+/// (SQLite spelling, `?` placeholders).
+pub fn query<'q>(sql: impl Into<String>) -> SqlQuery<'q> {
+    SqlQuery {
+        sql: sql.into(),
+        args: Default::default(),
+        encode_error: None,
+    }
+}
+
+impl<'q> SqlQuery<'q> {
+    /// Bind the next `?` placeholder.
+    pub fn bind<T>(mut self, value: T) -> Self
+    where
+        T: 'q + Send + sqlx::Encode<'q, sqlx::Any> + sqlx::Type<sqlx::Any>,
+    {
+        use sqlx::Arguments as _;
+        if let Err(e) = self.args.add(value) {
+            if self.encode_error.is_none() {
+                self.encode_error = Some(sqlx::Error::Encode(e));
+            }
+        }
+        self
+    }
+
+    /// The statement as written, before translation.
+    pub fn sql(&self) -> &str {
+        &self.sql
+    }
+
+    /// Translate for `db` and hand back the pieces `sqlx::query_with` needs.
+    pub(crate) fn into_parts(self, db: DatabaseType) -> Result<(String, sqlx::any::AnyArguments<'q>)> {
+        if let Some(e) = self.encode_error {
+            return Err(e);
+        }
+        let sql = dialect::translate(&self.sql, db).into_owned();
+        Ok((sql, self.args))
+    }
+}
+
 /// Common database trait
 #[async_trait]
 pub trait Database: Send + Sync + Debug {
@@ -205,19 +279,65 @@ pub trait Database: Send + Sync + Debug {
     /// Begin a transaction
     async fn begin_transaction(&self) -> Result<DbTransaction>;
 
-    /// Execute a sqlx Query
+    /// Execute a [`SqlQuery`], translating it for this backend first.
+    ///
+    /// The default body translates the statement and hands it to
+    /// [`Database::execute_query`]; implementors with a pool of their own
+    /// override it.
+    async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
+        let (sql, args) = query.into_parts(self.db_type())?;
+        #[allow(deprecated)]
+        self.execute_query(sqlx::query_with(&sql, args)).await
+    }
+
+    /// Fetch all rows for a [`SqlQuery`], translating it for this backend first.
+    async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type())?;
+        #[allow(deprecated)]
+        self.fetch_all(sqlx::query_with(&sql, args)).await
+    }
+
+    /// Fetch at most one row for a [`SqlQuery`], translating it for this
+    /// backend first.
+    async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type())?;
+        #[allow(deprecated)]
+        self.fetch_one(sqlx::query_with(&sql, args)).await
+    }
+
+    /// Execute a sqlx Query.
+    ///
+    /// The SQL is already baked into the query object, so it reaches the
+    /// backend untranslated: `?` placeholders fail on PostgreSQL. Use
+    /// [`Database::execute_sql`] with [`query()`] instead.
+    #[deprecated(
+        since = "3.2.0",
+        note = "SQL cannot be translated for the backend here; use execute_sql with toxi_db::query()"
+    )]
     async fn execute_query<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<u64>;
 
-    /// Fetch all from a sqlx Query
+    /// Fetch all from a sqlx Query.
+    ///
+    /// See [`Database::execute_query`] for why this cannot translate the SQL.
+    #[deprecated(
+        since = "3.2.0",
+        note = "SQL cannot be translated for the backend here; use fetch_all_sql with toxi_db::query()"
+    )]
     async fn fetch_all<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<Vec<AnyRow>>;
 
-    /// Fetch one from a sqlx Query
+    /// Fetch one from a sqlx Query.
+    ///
+    /// See [`Database::execute_query`] for why this cannot translate the SQL.
+    #[deprecated(
+        since = "3.2.0",
+        note = "SQL cannot be translated for the backend here; use fetch_one_sql with toxi_db::query()"
+    )]
     async fn fetch_one<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
@@ -479,23 +599,27 @@ impl DbPool {
 }
 
 #[async_trait]
+#[allow(deprecated)]
 impl Database for DbPool {
     fn db_type(&self) -> DatabaseType {
         self.db_type
     }
 
     async fn execute(&self, query: &str) -> Result<u64> {
-        let result = sqlx::query(query).execute(&self.pool).await?;
+        let sql = dialect::translate(query, self.db_type);
+        let result = sqlx::query(&sql).execute(&self.pool).await?;
         Ok(result.rows_affected())
     }
 
     async fn query(&self, query: &str) -> Result<Vec<AnyRow>> {
-        let rows = sqlx::query(query).fetch_all(&self.pool).await?;
+        let sql = dialect::translate(query, self.db_type);
+        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
         Ok(rows)
     }
 
     async fn query_one(&self, query: &str) -> Result<Option<AnyRow>> {
-        let row = sqlx::query(query).fetch_optional(&self.pool).await?;
+        let sql = dialect::translate(query, self.db_type);
+        let row = sqlx::query(&sql).fetch_optional(&self.pool).await?;
         Ok(row)
     }
 
@@ -511,6 +635,26 @@ impl Database for DbPool {
             pool: self.pool.clone(),
             db_type: self.db_type,
         })
+    }
+
+    async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let result = sqlx::query_with(&sql, args).execute(&self.pool).await?;
+        Ok(result.rows_affected())
+    }
+
+    async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let rows = sqlx::query_with(&sql, args).fetch_all(&self.pool).await?;
+        Ok(rows)
+    }
+
+    async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let row = sqlx::query_with(&sql, args)
+            .fetch_optional(&self.pool)
+            .await?;
+        Ok(row)
     }
 
     async fn execute_query<'q>(
@@ -678,9 +822,10 @@ pub struct DbTransaction {
 impl DbTransaction {
     /// Execute a query within the transaction
     pub async fn execute(&self, query: &str) -> Result<u64> {
+        let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
         if let Some(ref mut tx) = *lock {
-            let result = sqlx::query(query).execute(&mut **tx).await?;
+            let result = sqlx::query(&sql).execute(&mut **tx).await?;
             Ok(result.rows_affected())
         } else {
             Err(sqlx::Error::PoolClosed)
@@ -689,9 +834,10 @@ impl DbTransaction {
 
     /// Query multiple rows within the transaction
     pub async fn query(&self, query: &str) -> Result<Vec<AnyRow>> {
+        let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
         if let Some(ref mut tx) = *lock {
-            let rows = sqlx::query(query).fetch_all(&mut **tx).await?;
+            let rows = sqlx::query(&sql).fetch_all(&mut **tx).await?;
             Ok(rows)
         } else {
             Err(sqlx::Error::PoolClosed)
@@ -700,9 +846,49 @@ impl DbTransaction {
 
     /// Query one row within the transaction
     pub async fn query_one(&self, query: &str) -> Result<Option<AnyRow>> {
+        let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
         if let Some(ref mut tx) = *lock {
-            let row = sqlx::query(query).fetch_optional(&mut **tx).await?;
+            let row = sqlx::query(&sql).fetch_optional(&mut **tx).await?;
+            Ok(row)
+        } else {
+            Err(sqlx::Error::PoolClosed)
+        }
+    }
+
+    /// Execute a [`SqlQuery`] within the transaction, translated for the
+    /// backend first.
+    pub async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let mut lock = self.tx.lock().await;
+        if let Some(ref mut tx) = *lock {
+            let result = sqlx::query_with(&sql, args).execute(&mut **tx).await?;
+            Ok(result.rows_affected())
+        } else {
+            Err(sqlx::Error::PoolClosed)
+        }
+    }
+
+    /// Fetch all rows for a [`SqlQuery`] within the transaction.
+    pub async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let mut lock = self.tx.lock().await;
+        if let Some(ref mut tx) = *lock {
+            let rows = sqlx::query_with(&sql, args).fetch_all(&mut **tx).await?;
+            Ok(rows)
+        } else {
+            Err(sqlx::Error::PoolClosed)
+        }
+    }
+
+    /// Fetch at most one row for a [`SqlQuery`] within the transaction.
+    pub async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
+        let (sql, args) = query.into_parts(self.db_type)?;
+        let mut lock = self.tx.lock().await;
+        if let Some(ref mut tx) = *lock {
+            let row = sqlx::query_with(&sql, args)
+                .fetch_optional(&mut **tx)
+                .await?;
             Ok(row)
         } else {
             Err(sqlx::Error::PoolClosed)
@@ -834,6 +1020,7 @@ impl<'a> Drop for SavepointTransaction<'a> {
 }
 
 #[async_trait]
+#[allow(deprecated)]
 impl Database for DbTransaction {
     fn db_type(&self) -> DatabaseType {
         self.db_type
@@ -873,6 +1060,18 @@ impl Database for DbTransaction {
             pool: self.pool.clone(),
             db_type: self.db_type,
         })
+    }
+
+    async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
+        DbTransaction::execute_sql(self, query).await
+    }
+
+    async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
+        DbTransaction::fetch_all_sql(self, query).await
+    }
+
+    async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
+        DbTransaction::fetch_one_sql(self, query).await
     }
 
     async fn execute_query<'q>(
@@ -1571,7 +1770,7 @@ impl<M: Model> ModelQuery<M> {
     /// Execute the query and return all matching rows
     pub async fn fetch_all(self, db: &impl Database) -> OrmResult<Vec<M>> {
         let (sql, binds) = self.build_sql(false)?;
-        let mut query = sqlx::query(&sql);
+        let mut query = crate::query(sql);
         for bind in binds {
             query = match bind {
                 QueryValue::I64(value) => query.bind(value),
@@ -1584,7 +1783,7 @@ impl<M: Model> ModelQuery<M> {
             };
         }
 
-        let rows = db.fetch_all(query).await?;
+        let rows = db.fetch_all_sql(query).await?;
         let mut models = Vec::with_capacity(rows.len());
         for row in rows {
             models.push(M::from_row(&row)?);
@@ -1595,7 +1794,7 @@ impl<M: Model> ModelQuery<M> {
     /// Execute the query and return the first matching row, or `None`
     pub async fn fetch_one(self, db: &impl Database) -> OrmResult<Option<M>> {
         let (sql, binds) = self.limit(1).build_sql(false)?;
-        let mut query = sqlx::query(&sql);
+        let mut query = crate::query(sql);
         for bind in binds {
             query = match bind {
                 QueryValue::I64(value) => query.bind(value),
@@ -1608,7 +1807,7 @@ impl<M: Model> ModelQuery<M> {
             };
         }
 
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         match row {
             Some(row) => Ok(Some(M::from_row(&row)?)),
             None => Ok(None),
@@ -1620,7 +1819,7 @@ impl<M: Model> ModelQuery<M> {
         use sqlx::Row;
 
         let (sql, binds) = self.build_sql(true)?;
-        let mut query = sqlx::query(&sql);
+        let mut query = crate::query(sql);
         for bind in binds {
             query = match bind {
                 QueryValue::I64(value) => query.bind(value),
@@ -1633,7 +1832,7 @@ impl<M: Model> ModelQuery<M> {
             };
         }
 
-        let row = db.fetch_one(query).await?;
+        let row = db.fetch_one_sql(query).await?;
         let row = row.ok_or(OrmError::NotFound {
             model: M::table_name(),
             id: "unknown".to_string(),
@@ -1797,6 +1996,8 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
         if Self::has_soft_delete() {
             query_str.push_str(" AND deleted_at IS NULL");
         }
+        let query_str = dialect::translate(&query_str, db.db_type()).into_owned();
+        #[allow(deprecated)]
         let row = db.fetch_one(sqlx::query(&query_str).bind(id)).await?;
 
         match row {
@@ -1811,6 +2012,8 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
         if Self::has_soft_delete() {
             query_str.push_str(" WHERE deleted_at IS NULL");
         }
+        let query_str = dialect::translate(&query_str, db.db_type()).into_owned();
+        #[allow(deprecated)]
         let rows = db.fetch_all(sqlx::query(&query_str)).await?;
 
         let mut models = Vec::new();
@@ -1860,11 +2063,13 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
             query_str.push_str(" AND deleted_at IS NULL");
         }
 
+        let query_str = dialect::translate(&query_str, db.db_type()).into_owned();
         let mut sql_query = sqlx::query(&query_str);
         for id in ids {
             sql_query = sql_query.bind(id);
         }
 
+        #[allow(deprecated)]
         let rows = db.fetch_all(sql_query).await?;
         let mut models = Vec::with_capacity(rows.len());
         for row in rows {
