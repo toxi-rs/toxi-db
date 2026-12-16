@@ -31,7 +31,13 @@ use std::borrow::Cow;
 /// ```
 pub fn translate(sql: &str, db: DatabaseType) -> Cow<'_, str> {
     match db {
-        DatabaseType::Sqlite => Cow::Borrowed(sql),
+        // SQLite casts to a date type by numeric affinity, which turns
+        // '2026-01-02 03:04:05' into 2026. It stores the text as-is instead,
+        // so the cast is dropped rather than translated.
+        DatabaseType::Sqlite => match strip_timestamp_casts(sql) {
+            Some(s) => Cow::Owned(s),
+            None => Cow::Borrowed(sql),
+        },
         DatabaseType::MySql => {
             let out = rewrite_tokens(sql, db);
             match out {
@@ -214,6 +220,10 @@ fn rewrite_word(sql: &str, word: &str, start: usize, end: usize, db: DatabaseTyp
         },
         DatabaseType::MySql => match upper.as_str() {
             "AUTOINCREMENT" => WordRewrite::Replace("AUTO_INCREMENT".into()),
+            // MySQL's CAST target for a date-time value is DATETIME.
+            "TIMESTAMP" if preceded_by_cast_as(sql, start) => {
+                WordRewrite::Replace("DATETIME".into())
+            }
             _ => WordRewrite::Keep,
         },
         DatabaseType::Sqlite => WordRewrite::Keep,
@@ -322,6 +332,113 @@ fn scan_block_comment(bytes: &[u8], from: usize) -> usize {
         i += 1;
     }
     bytes.len()
+}
+
+
+/// Remove `CAST(<inner> AS TIMESTAMP)` wrappers, leaving `<inner>`.
+///
+/// Returns `None` when there is nothing to strip.
+fn strip_timestamp_casts(sql: &str) -> Option<String> {
+    let bytes = sql.as_bytes();
+    let mut out = String::with_capacity(sql.len());
+    let mut i = 0;
+    let mut changed = false;
+
+    while i < bytes.len() {
+        let b = bytes[i];
+        match b {
+            b'\'' | b'"' | b'`' => {
+                let end = scan_quoted(bytes, i, b);
+                out.push_str(&sql[i..end]);
+                i = end;
+            }
+            b'-' if bytes.get(i + 1) == Some(&b'-') => {
+                let end = scan_line_comment(bytes, i);
+                out.push_str(&sql[i..end]);
+                i = end;
+            }
+            b'/' if bytes.get(i + 1) == Some(&b'*') => {
+                let end = scan_block_comment(bytes, i);
+                out.push_str(&sql[i..end]);
+                i = end;
+            }
+            _ if is_word_byte(b) => {
+                let end = scan_word(bytes, i);
+                if sql[i..end].eq_ignore_ascii_case("CAST") {
+                    if let Some((inner, after)) = timestamp_cast_body(sql, end) {
+                        // Recurse so a nested cast is handled too.
+                        match strip_timestamp_casts(inner) {
+                            Some(s) => out.push_str(&s),
+                            None => out.push_str(inner),
+                        }
+                        changed = true;
+                        i = after;
+                        continue;
+                    }
+                }
+                out.push_str(&sql[i..end]);
+                i = end;
+            }
+            _ => {
+                out.push(b as char);
+                i += 1;
+            }
+        }
+    }
+
+    if changed {
+        Some(out)
+    } else {
+        None
+    }
+}
+
+/// Given the offset just past `CAST`, match `( <inner> AS TIMESTAMP )` and
+/// return the inner expression plus the offset after the closing paren.
+fn timestamp_cast_body(sql: &str, after_cast: usize) -> Option<(&str, usize)> {
+    let bytes = sql.as_bytes();
+    let mut i = after_cast;
+    while i < bytes.len() && bytes[i].is_ascii_whitespace() {
+        i += 1;
+    }
+    if bytes.get(i) != Some(&b'(') {
+        return None;
+    }
+    let open = i;
+    i += 1;
+    let mut depth = 0i32;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'\'' | b'"' | b'`' => {
+                i = scan_quoted(bytes, i, bytes[i]);
+                continue;
+            }
+            b'(' => depth += 1,
+            b')' => {
+                if depth == 0 {
+                    // Body is everything between the parens.
+                    let body = &sql[open + 1..i];
+                    let trimmed = body.trim_end();
+                    if !trimmed.to_ascii_uppercase().ends_with("TIMESTAMP") {
+                        return None;
+                    }
+                    let without_type = trimmed[..trimmed.len() - "TIMESTAMP".len()].trim_end();
+                    if !without_type.to_ascii_uppercase().ends_with("AS") {
+                        return None;
+                    }
+                    let inner = without_type[..without_type.len() - 2].trim();
+                    if inner.is_empty() {
+                        return None;
+                    }
+                    return Some((inner, i + 1));
+                }
+                depth -= 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+    None
 }
 
 /// Small integer to string without pulling in a formatting dependency.
@@ -444,6 +561,67 @@ mod tests {
         assert_eq!(my("SELECT `order` FROM `t`"), "SELECT `order` FROM `t`");
     }
 
+
+    #[test]
+    fn timestamp_cast_is_kept_on_postgres() {
+        assert_eq!(
+            pg("UPDATE t SET updated_at = CAST(? AS TIMESTAMP) WHERE id = ?"),
+            "UPDATE t SET updated_at = CAST($1 AS TIMESTAMP) WHERE id = $2"
+        );
+    }
+
+    #[test]
+    fn timestamp_cast_becomes_datetime_on_mysql() {
+        assert_eq!(
+            my("UPDATE t SET updated_at = CAST(? AS TIMESTAMP)"),
+            "UPDATE t SET updated_at = CAST(? AS DATETIME)"
+        );
+    }
+
+    #[test]
+    fn two_timestamp_casts_in_one_statement() {
+        let sql = "UPDATE t SET created_at = CAST(? AS TIMESTAMP), last_activity_at = CAST(? AS TIMESTAMP) WHERE id = ?";
+        assert_eq!(
+            translate(sql, DatabaseType::Sqlite),
+            "UPDATE t SET created_at = ?, last_activity_at = ? WHERE id = ?"
+        );
+        assert_eq!(
+            translate(sql, DatabaseType::Postgres),
+            "UPDATE t SET created_at = CAST($1 AS TIMESTAMP), last_activity_at = CAST($2 AS TIMESTAMP) WHERE id = $3"
+        );
+    }
+
+    #[test]
+    fn timestamp_cast_is_stripped_on_sqlite() {
+        assert_eq!(
+            translate(
+                "UPDATE t SET updated_at = CAST(? AS TIMESTAMP) WHERE id = ?",
+                DatabaseType::Sqlite
+            ),
+            "UPDATE t SET updated_at = ? WHERE id = ?"
+        );
+    }
+
+    #[test]
+    fn sqlite_keeps_other_casts() {
+        let sql = "SELECT CAST(x AS CHAR) FROM t WHERE id = ?";
+        assert!(matches!(
+            translate(sql, DatabaseType::Sqlite),
+            Cow::Borrowed(_)
+        ));
+    }
+
+    #[test]
+    fn timestamp_cast_with_an_expression_inside() {
+        assert_eq!(
+            translate(
+                "INSERT INTO t (a) VALUES (CAST(COALESCE(?, '') AS TIMESTAMP))",
+                DatabaseType::Sqlite
+            ),
+            "INSERT INTO t (a) VALUES (COALESCE(?, ''))"
+        );
+    }
+
     #[test]
     fn unchanged_sql_stays_borrowed() {
         let sql = "SELECT 1";
@@ -453,3 +631,4 @@ mod tests {
         ));
     }
 }
+
