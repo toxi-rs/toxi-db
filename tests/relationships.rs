@@ -1,6 +1,6 @@
 extern crate toxi_db as toxi;
 
-use toxi_db::{Model, sqlx, Database, DatabaseType, DbTransaction, Result, HasMany, HasOne, BelongsTo, DbInspector, TableSchema};
+use toxi_db::{sqlx, Database, DatabaseType, DbTransaction, Result, HasMany, HasOne, BelongsTo, DbInspector, TableSchema};
 use async_trait::async_trait;
 use sqlx::any::AnyRow;
 

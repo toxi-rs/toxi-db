@@ -113,8 +113,8 @@ impl GenericInspector {
     fn parse_sqlite_type(&self, ty: &str) -> ColumnType {
         let ty = ty.to_uppercase();
         if ty.contains("INT") { ColumnType::BigInt }
-        else if ty.contains("CHAR") { ColumnType::Text }
-        else if ty.contains("TEXT") { ColumnType::Text }
+        // sqlite TEXT affinity: CHAR, CLOB and TEXT all land here
+        else if ty.contains("CHAR") || ty.contains("CLOB") || ty.contains("TEXT") { ColumnType::Text }
         else if ty.contains("REAL") || ty.contains("DOUB") { ColumnType::Float }
         else if ty.contains("BOOL") { ColumnType::Boolean }
         else { ColumnType::Text }

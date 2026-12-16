@@ -61,8 +61,7 @@ impl<M: Model> ModelQuery<M> {
                             binds.push(value.clone());
                         }
                         Filter::In { column, values } => {
-                            let placeholders = std::iter::repeat("?")
-                                .take(values.len())
+                            let placeholders = std::iter::repeat_n("?", values.len())
                                 .collect::<Vec<_>>()
                                 .join(", ");
                             clauses.push(format!("{column} IN ({placeholders})"));
@@ -110,8 +109,7 @@ impl<M: Model> ModelQuery<M> {
                                 binds.push(value.clone());
                             }
                             Filter::In { column, values } => {
-                                let placeholders = std::iter::repeat("?")
-                                    .take(values.len())
+                                let placeholders = std::iter::repeat_n("?", values.len())
                                     .collect::<Vec<_>>()
                                     .join(", ");
                                 or_clauses.push(format!("{column} IN ({placeholders})"));
@@ -157,8 +155,7 @@ impl<M: Model> ModelQuery<M> {
                                 binds.push(value.clone());
                             }
                             Filter::In { column, values } => {
-                                let placeholders = std::iter::repeat("?")
-                                    .take(values.len())
+                                let placeholders = std::iter::repeat_n("?", values.len())
                                     .collect::<Vec<_>>()
                                     .join(", ");
                                 clauses.push(format!("{column} IN ({placeholders})"));

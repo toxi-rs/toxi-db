@@ -76,7 +76,7 @@ impl Migration {
         // Split content into up/down SQL
         let sections: Vec<&str> = content.split("-- migrate:down").collect();
         let up_sql = sections
-            .get(0)
+            .first()
             .unwrap_or(&"")
             .replace("-- migrate:up", "")
             .trim()
@@ -302,7 +302,7 @@ impl MigrationManager {
         db: &impl crate::Database,
     ) -> crate::OrmResult<Vec<String>> {
         let pending = self.get_pending_migrations_checked(db).await
-            .map_err(|e| crate::OrmError::Database(sqlx::Error::Protocol(e.to_string().into())))?;
+            .map_err(|e| crate::OrmError::Database(sqlx::Error::Protocol(e.to_string())))?;
         let mut applied_versions = Vec::new();
 
         for migration in &pending {
@@ -363,7 +363,7 @@ impl MigrationManager {
         for version in &to_rollback {
             // Find the corresponding migration file
             let all_migrations = self.list_migrations_checked().map_err(|e| {
-                crate::OrmError::Database(sqlx::Error::Protocol(e.to_string().into()))
+                crate::OrmError::Database(sqlx::Error::Protocol(e.to_string()))
             })?;
             let migration = all_migrations
                 .iter()

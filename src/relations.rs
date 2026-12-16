@@ -27,7 +27,7 @@ where
     pub async fn get(&self, db: &impl Database) -> Result<Vec<C>> {
         if !is_valid_identifier(&self.foreign_key) {
             return Err(sqlx::Error::Protocol(
-                format!("invalid foreign key identifier `{}`", self.foreign_key).into(),
+                format!("invalid foreign key identifier `{}`", self.foreign_key),
             ));
         }
 
@@ -58,7 +58,7 @@ where
         let foreign_key = foreign_key.as_ref();
         if !is_valid_identifier(foreign_key) {
             return Err(sqlx::Error::Protocol(
-                format!("invalid foreign key identifier `{foreign_key}`").into(),
+                format!("invalid foreign key identifier `{foreign_key}`"),
             ));
         }
 
@@ -66,8 +66,7 @@ where
             return Ok(HashMap::new());
         }
 
-        let placeholders = std::iter::repeat("?")
-            .take(parent_ids.len())
+        let placeholders = std::iter::repeat_n("?", parent_ids.len())
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -125,7 +124,7 @@ where
     pub async fn get(&self, db: &impl Database) -> Result<Option<C>> {
         if !is_valid_identifier(&self.foreign_key) {
             return Err(sqlx::Error::Protocol(
-                format!("invalid foreign key identifier `{}`", self.foreign_key).into(),
+                format!("invalid foreign key identifier `{}`", self.foreign_key),
             ));
         }
 
@@ -155,7 +154,7 @@ where
         let foreign_key = foreign_key.as_ref();
         if !is_valid_identifier(foreign_key) {
             return Err(sqlx::Error::Protocol(
-                format!("invalid foreign key identifier `{foreign_key}`").into(),
+                format!("invalid foreign key identifier `{foreign_key}`"),
             ));
         }
 
@@ -163,8 +162,7 @@ where
             return Ok(HashMap::new());
         }
 
-        let placeholders = std::iter::repeat("?")
-            .take(parent_ids.len())
+        let placeholders = std::iter::repeat_n("?", parent_ids.len())
             .collect::<Vec<_>>()
             .join(", ");
 
@@ -231,8 +229,7 @@ where
             return Ok(HashMap::new());
         }
 
-        let placeholders = std::iter::repeat("?")
-            .take(foreign_key_values.len())
+        let placeholders = std::iter::repeat_n("?", foreign_key_values.len())
             .collect::<Vec<_>>()
             .join(", ");
 

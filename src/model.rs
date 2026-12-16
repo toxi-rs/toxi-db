@@ -88,8 +88,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
             return Ok(Vec::new());
         }
 
-        let placeholders = std::iter::repeat("?")
-            .take(ids.len())
+        let placeholders = std::iter::repeat_n("?", ids.len())
             .collect::<Vec<_>>()
             .join(", ");
         let mut query_str = format!(
@@ -136,7 +135,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
     async fn restore(&mut self, db: &impl Database) -> Result<()> {
         if !Self::has_soft_delete() {
             return Err(sqlx::Error::Protocol(
-                format!("Model {} does not support soft deletes", Self::table_name()).into(),
+                format!("Model {} does not support soft deletes", Self::table_name()),
             ));
         }
 
@@ -166,7 +165,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
     /// Save (create or update)
     async fn save(&mut self, db: &impl Database) -> Result<()> {
         if let Err(e) = self.validate(db).await {
-            return Err(sqlx::Error::Protocol(e.into()));
+            return Err(sqlx::Error::Protocol(e));
         }
 
         if self.is_persisted() {

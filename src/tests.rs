@@ -2,7 +2,6 @@
 
 use crate::util::{parse_database_type, sqlite_path_from_url};
 use crate::{DatabaseType, Model, Pagination, QueryBuilder, QueryValue, SortDirection};
-use crate as toxi_db;
 use crate::sqlx;
 use std::path::PathBuf;
 
