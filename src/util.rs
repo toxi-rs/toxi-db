@@ -50,15 +50,9 @@ pub(crate) fn sqlite_path_from_url(url: &str) -> Option<PathBuf> {
 
 /// Escape a value for a single-quoted SQL literal.
 ///
-/// Doubling the quote is enough for SQLite, and for PostgreSQL while
-/// `standard_conforming_strings` is on, which has been the default since 9.1.
-/// It is **not** enough for MySQL, whose default `sql_mode` leaves
-/// `NO_BACKSLASH_ESCAPES` off: there a backslash escapes the quote that
-/// follows it, so `x\' OR 1=1 -- ` escapes the first quote of the doubled
-/// pair, the second closes the string, and the rest of the value is read as
-/// SQL. MySQL therefore needs the backslash doubled as well, and PostgreSQL
-/// must not have that done, because there a backslash is an ordinary
-/// character and doubling it would change the value.
+/// MySQL needs the backslash doubled too, since its default sql_mode lets a
+/// backslash escape the quote after it. PostgreSQL must not, or the value
+/// changes.
 pub(crate) fn escape_sql_literal(value: &str, dialect: crate::DatabaseType) -> String {
     let quoted = value.replace('\'', "''");
     match dialect {

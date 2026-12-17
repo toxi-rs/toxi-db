@@ -89,17 +89,11 @@ impl QueryBuilder {
         }
     }
 
-    /// Build the final SQL query string.
+    /// Build the query, or fail if any identifier was not a plain name.
     ///
-    /// Values are escaped, but a table or column name cannot be escaped: it
-    /// goes into the statement as written. So every identifier is checked
-    /// when it is given, and this refuses the whole query if any of them was
-    /// not a plain name. Returning the query without the offending clause
-    /// would be worse than failing: a dropped `WHERE` returns the table.
-    ///
-    /// `.order_by(sort_from_the_query_string, "asc")` is the shape that makes
-    /// this matter, and it is why `build` reports an error instead of
-    /// producing a string.
+    /// Identifiers cannot be escaped, so an unchecked one goes in as written.
+    /// Dropping the offending clause would be worse than failing: a lost
+    /// `WHERE` returns the table.
     pub fn build(&self) -> Result<String, OrmError> {
         if let Some(bad) = &self.rejected {
             return Err(OrmError::Validation(format!(
