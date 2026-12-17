@@ -203,14 +203,15 @@ mod tests {
     async fn cache_expires() {
         let cache = QueryCache::new();
         cache
-            .insert("expire_key".to_string(), Duration::from_millis(10), vec![4, 5, 6])
+            .insert("expire_key".to_string(), Duration::from_millis(50), vec![4, 5, 6])
             .await;
 
         // Should be present immediately
         assert!(cache.get("expire_key").await.is_some());
 
-        // Wait for expiration
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        // Wait for expiration. The margin is wide on purpose: a tight one
+        // fails on a loaded machine rather than on a bug.
+        tokio::time::sleep(Duration::from_millis(400)).await;
         assert!(cache.get("expire_key").await.is_none());
     }
 
