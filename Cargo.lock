@@ -1655,8 +1655,6 @@ dependencies = [
 [[package]]
 name = "toxi-macros"
 version = "3.1.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7eaab35ac8212370588769445160c64f98bf100719538f120ef5b298a2e9a2e8"
 dependencies = [
  "proc-macro2",
  "quote",

@@ -17,7 +17,7 @@ struct TestModel {
 fn query_builder_escapes_single_quotes() {
     let query = QueryBuilder::new("users")
         .where_eq("name", "O'Reilly")
-        .build();
+        .build().unwrap();
     assert_eq!(query, "SELECT * FROM users WHERE name = 'O''Reilly'");
 }
 
@@ -25,10 +25,10 @@ fn query_builder_escapes_single_quotes() {
 fn query_builder_normalizes_order_direction() {
     let asc_query = QueryBuilder::new("users")
         .order_by("id", "something")
-        .build();
+        .build().unwrap();
     assert_eq!(asc_query, "SELECT * FROM users ORDER BY id ASC");
 
-    let desc_query = QueryBuilder::new("users").order_by("id", "DESC").build();
+    let desc_query = QueryBuilder::new("users").order_by("id", "DESC").build().unwrap();
     assert_eq!(desc_query, "SELECT * FROM users ORDER BY id DESC");
 }
 
