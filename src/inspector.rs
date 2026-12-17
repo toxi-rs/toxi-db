@@ -40,14 +40,12 @@ impl DbInspector for GenericInspector {
     }
 
     async fn get_table_schema(&self, table_name: &str) -> Result<Option<TableSchema>> {
-        // Implement detailed column inspection here.
-        // For Postgres: information_schema.columns
-        // For SQLite: PRAGMA table_info(table_name)
-        
         match self.db_type {
             DatabaseType::Sqlite => {
-                let sql = format!("PRAGMA table_info({})", table_name);
-                let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
+                // PRAGMA takes no bind parameters, but the table-valued form of
+                // it does, so the name never reaches the statement text.
+                let sql = r#"SELECT name, type, "notnull", pk FROM pragma_table_info(?)"#;
+                let rows = sqlx::query(sql).bind(table_name).fetch_all(&self.pool).await?;
                 if rows.is_empty() { return Ok(None); }
                 
                 let mut columns = Vec::new();
@@ -130,5 +128,54 @@ impl GenericInspector {
         else if ty.contains("uuid") { ColumnType::Uuid }
         else if ty.contains("double") || ty.contains("numeric") { ColumnType::Float }
         else { ColumnType::Text }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::{Database, DbPool};
+
+    async fn sqlite() -> DbPool {
+        DbPool::connect("sqlite::memory:").await.expect("in-memory sqlite")
+    }
+
+    #[tokio::test]
+    async fn a_table_name_cannot_carry_sql_into_pragma() {
+        let db = sqlite().await;
+        db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY)").await.unwrap();
+        db.execute("CREATE TABLE victim (id INTEGER PRIMARY KEY)").await.unwrap();
+
+        let inspector = db.inspector();
+        let schema = inspector
+            .get_table_schema("users); DROP TABLE victim; --")
+            .await
+            .expect("inspection should not fail outright");
+        assert!(schema.is_none(), "a bogus table name described a real table");
+
+        let tables = inspector.list_tables().await.unwrap();
+        assert!(
+            tables.iter().any(|t| t == "victim"),
+            "the injected statement ran: {tables:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_table_name_needing_quotes_still_inspects() {
+        let db = sqlite().await;
+        db.execute(r#"CREATE TABLE "odd name" (id INTEGER PRIMARY KEY, label TEXT NOT NULL)"#)
+            .await
+            .unwrap();
+
+        let schema = db
+            .inspector()
+            .get_table_schema("odd name")
+            .await
+            .unwrap()
+            .expect("the table is there");
+
+        let names: Vec<&str> = schema.columns.iter().map(|c| c.name.as_str()).collect();
+        assert_eq!(names, ["id", "label"]);
+        assert!(schema.columns[0].primary_key);
+        assert!(!schema.columns[1].nullable);
     }
 }
