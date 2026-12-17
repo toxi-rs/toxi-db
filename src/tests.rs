@@ -155,3 +155,26 @@ fn where_group_rejects_an_injected_column() {
         "an unchecked column reached the statement: {sql:?}"
     );
 }
+
+#[test]
+fn an_or_group_cannot_drop_a_rejected_column() {
+    let sql = TestModel::query()
+        .or(|q| q.filter_eq("1=1 OR x", 1i64))
+        .build_sql(false);
+
+    assert!(sql.is_err(), "the group vanished instead of failing: {sql:?}");
+}
+
+#[test]
+fn an_or_group_of_plain_columns_still_builds() {
+    let (sql, binds) = TestModel::query()
+        .or(|q| q.filter_eq("name", "alice").filter_eq("id", 1i64))
+        .build_sql(false)
+        .unwrap();
+
+    assert_eq!(
+        sql,
+        "SELECT * FROM testmodels WHERE deleted_at IS NULL AND (name = ? OR id = ?)"
+    );
+    assert_eq!(binds.len(), 2);
+}

@@ -246,6 +246,15 @@ impl<M: Model> ModelQuery<M> {
         let temp_query = ModelQuery::<M>::new();
         let built_query = build_fn(temp_query);
 
+        // A column the closure rejected would otherwise just drop out of the
+        // group, leaving a query that filters less than it was asked to.
+        if let Some(err) = built_query.build_error {
+            if self.build_error.is_none() {
+                self.build_error = Some(err);
+            }
+            return self;
+        }
+
         // Convert the built query's filters into an OR group
         if !built_query.filters.is_empty() {
             let mut or_filters: Vec<Filter> = Vec::new();
