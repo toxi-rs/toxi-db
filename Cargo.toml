@@ -1,9 +1,9 @@
 [package]
 name = "toxi-db"
-version = "3.2.0"
+version = "3.2.1"
 edition = "2021"
 authors = ["Meshack Bahati Ouma <bahatikylemeshack@gmail.com>"]
-description = "Database ORM with relationships and migrations for Toxi"
+description = "Database access for Toxi: hand-written SQL that runs unchanged on SQLite, PostgreSQL and MySQL, with migrations and a Model derive for everyday CRUD."
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/toxi-rs/toxi-db"
 homepage = "https://rust-toxi.dev"
