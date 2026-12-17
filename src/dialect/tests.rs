@@ -172,3 +172,18 @@ fn unchanged_sql_stays_borrowed() {
         Cow::Borrowed(_)
     ));
 }
+
+#[test]
+fn an_unterminated_backtick_does_not_panic() {
+    assert_eq!(pg("SELECT `"), "SELECT `");
+    assert_eq!(pg("SELECT `caf\u{e9}"), "SELECT `caf\u{e9}");
+}
+
+#[test]
+fn a_backtick_identifier_is_requoted_for_postgres() {
+    assert_eq!(pg("SELECT `id` FROM `users`"), r#"SELECT "id" FROM "users""#);
+    // A double quote inside the name has to be doubled, or it ends the
+    // identifier early.
+    assert_eq!(pg(r#"SELECT `a"b` FROM t"#), r#"SELECT "a""b" FROM t"#);
+    assert_eq!(pg("SELECT `a``b` FROM t"), r#"SELECT "a`b" FROM t"#);
+}

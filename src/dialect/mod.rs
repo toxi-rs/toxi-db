@@ -86,12 +86,17 @@ fn rewrite_tokens(sql: &str, db: DatabaseType) -> Option<String> {
             b'`' => {
                 // MySQL backtick identifiers. PostgreSQL wants double quotes.
                 let end = scan_quoted(bytes, i, b'`');
-                if db == DatabaseType::Postgres {
+                let closed = end > i + 1 && bytes[end - 1] == b'`';
+                if db == DatabaseType::Postgres && closed {
+                    // Undo the backtick doubling, then double any quote in the
+                    // name so it cannot close the identifier early.
+                    let body = sql[i + 1..end - 1].replace("``", "`").replace('"', "\"\"");
                     out.push('"');
-                    out.push_str(&sql[i + 1..end - 1]);
+                    out.push_str(&body);
                     out.push('"');
                     changed = true;
                 } else {
+                    // Unterminated, so there is no name to requote.
                     out.push_str(&sql[i..end]);
                 }
                 i = end;
