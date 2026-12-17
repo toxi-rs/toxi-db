@@ -31,7 +31,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
     where
         I: Send + for<'q> sqlx::Encode<'q, sqlx::Any> + sqlx::Type<sqlx::Any>,
     {
-        let mut query_str = format!("SELECT * FROM {} WHERE id = ?", Self::table_name());
+        let mut query_str = format!("SELECT * FROM {} WHERE id = ?", crate::util::checked_table::<Self>()?);
         if Self::has_soft_delete() {
             query_str.push_str(" AND deleted_at IS NULL");
         }
@@ -47,7 +47,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
 
     /// Find all records
     async fn all(db: &impl Database) -> Result<Vec<Self>> {
-        let mut query_str = format!("SELECT * FROM {}", Self::table_name());
+        let mut query_str = format!("SELECT * FROM {}", crate::util::checked_table::<Self>()?);
         if Self::has_soft_delete() {
             query_str.push_str(" WHERE deleted_at IS NULL");
         }
@@ -93,7 +93,7 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
             .join(", ");
         let mut query_str = format!(
             "SELECT * FROM {} WHERE id IN ({})",
-            Self::table_name(),
+            crate::util::checked_table::<Self>()?,
             placeholders
         );
 
@@ -130,24 +130,20 @@ pub trait Model: Sized + Send + Sync + Unpin + for<'r> sqlx::FromRow<'r, AnyRow>
 
     /// Restore a soft-deleted record by setting deleted_at back to NULL.
     /// Returns an error if the model doesn't support soft deletes.
-    /// The derive macro generates a proper implementation that handles
-    /// the deleted_at field correctly.
-    async fn restore(&mut self, db: &impl Database) -> Result<()> {
+    /// The derive macro generates the implementation; a hand-written model
+    /// must override this, the default only returns an error.
+    async fn restore(&mut self, _db: &impl Database) -> Result<()> {
         if !Self::has_soft_delete() {
             return Err(sqlx::Error::Protocol(
                 format!("Model {} does not support soft deletes", Self::table_name()),
             ));
         }
 
-        // The derive macro generates the actual implementation that sets
-        // the deleted_at field to NULL and updates the struct.
-        // This default implementation just executes the SQL.
-        let query_str = format!(
-            "UPDATE {} SET deleted_at = NULL WHERE id = $1",
+        // The trait cannot read the id, so there is nothing to bind here.
+        Err(sqlx::Error::Protocol(format!(
+            "restore is not implemented for {}; override Model::restore",
             Self::table_name()
-        );
-        db.execute(&query_str).await?;
-        Ok(())
+        )))
     }
 
     /// Validate the model fields

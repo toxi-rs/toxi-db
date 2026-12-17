@@ -60,6 +60,9 @@ impl<M: Model> ModelQuery<M> {
                             clauses.push(format!("{column} <= ?"));
                             binds.push(value.clone());
                         }
+                        Filter::In { column, values } if values.is_empty() => {
+                            clauses.push("1 = 0".to_string());
+                        }
                         Filter::In { column, values } => {
                             let placeholders = std::iter::repeat_n("?", values.len())
                                 .collect::<Vec<_>>()
@@ -108,6 +111,9 @@ impl<M: Model> ModelQuery<M> {
                                 or_clauses.push(format!("{column} <= ?"));
                                 binds.push(value.clone());
                             }
+                            Filter::In { values, .. } if values.is_empty() => {
+                                or_clauses.push("1 = 0".to_string());
+                            }
                             Filter::In { column, values } => {
                                 let placeholders = std::iter::repeat_n("?", values.len())
                                     .collect::<Vec<_>>()
@@ -153,6 +159,9 @@ impl<M: Model> ModelQuery<M> {
                             Filter::Lte { column, value } => {
                                 clauses.push(format!("{column} <= ?"));
                                 binds.push(value.clone());
+                            }
+                            Filter::In { values, .. } if values.is_empty() => {
+                                clauses.push("1 = 0".to_string());
                             }
                             Filter::In { column, values } => {
                                 let placeholders = std::iter::repeat_n("?", values.len())

@@ -30,6 +30,9 @@ pub struct Pagination {
 }
 
 impl Pagination {
+    /// Largest page size `from_page` will hand out; bigger requests are clamped.
+    pub const MAX_PER_PAGE: usize = 1000;
+
     /// Create a new `Pagination` with the given limit and offset
     pub fn new(limit: usize, offset: usize) -> OrmResult<Self> {
         if limit == 0 {
@@ -49,9 +52,11 @@ impl Pagination {
             ));
         }
 
-        Ok(Self {
-            limit: per_page,
-            offset: (page - 1) * per_page,
-        })
+        let per_page = per_page.min(Self::MAX_PER_PAGE);
+        let offset = (page - 1)
+            .checked_mul(per_page)
+            .ok_or(OrmError::InvalidPagination("page is too large"))?;
+
+        Ok(Self { limit: per_page, offset })
     }
 }

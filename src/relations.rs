@@ -33,7 +33,7 @@ where
 
         let query = format!(
             "SELECT * FROM {} WHERE {} = ?",
-            C::table_name(),
+            crate::util::checked_table::<C>()?,
             self.foreign_key,
         );
         let query = crate::dialect::translate(&query, db.db_type()).into_owned();
@@ -72,7 +72,7 @@ where
 
         let query = format!(
             "SELECT * FROM {} WHERE {} IN ({})",
-            C::table_name(),
+            crate::util::checked_table::<C>()?,
             foreign_key,
             placeholders
         );
@@ -130,7 +130,7 @@ where
 
         let query = format!(
             "SELECT * FROM {} WHERE {} = ?",
-            C::table_name(),
+            crate::util::checked_table::<C>()?,
             self.foreign_key,
         );
         let query = crate::dialect::translate(&query, db.db_type()).into_owned();
@@ -168,7 +168,7 @@ where
 
         let query = format!(
             "SELECT * FROM {} WHERE {} IN ({})",
-            C::table_name(),
+            crate::util::checked_table::<C>()?,
             foreign_key,
             placeholders
         );
@@ -235,7 +235,7 @@ where
 
         let query = format!(
             "SELECT * FROM {} WHERE id IN ({})",
-            P::table_name(),
+            crate::util::checked_table::<P>()?,
             placeholders
         );
 

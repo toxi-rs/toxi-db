@@ -64,3 +64,13 @@ pub(crate) fn escape_sql_literal(value: &str, dialect: crate::DatabaseType) -> S
 pub(crate) fn is_valid_identifier(value: &str) -> bool {
     !value.is_empty() && value.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
+
+/// The model's table name, or an error if it is not a plain identifier.
+pub(crate) fn checked_table<M: crate::Model>() -> Result<&'static str> {
+    let name = M::table_name();
+    if is_valid_identifier(name) {
+        Ok(name)
+    } else {
+        Err(sqlx::Error::Protocol(format!("invalid table name `{name}`")))
+    }
+}

@@ -101,3 +101,6 @@ pub use once_cell;
 pub use toxi_macros::Model;
 /// Re-export of the `regex` crate for pattern matching
 pub use regex;
+
+#[cfg(test)]
+mod model_tests;
