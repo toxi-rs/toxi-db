@@ -202,16 +202,14 @@ mod tests {
     #[tokio::test]
     async fn cache_expires() {
         let cache = QueryCache::new();
+        // The TTL has to outlast a scheduling stall, or the first assert
+        // fails on a busy machine rather than on a bug.
         cache
-            .insert("expire_key".to_string(), Duration::from_millis(50), vec![4, 5, 6])
+            .insert("expire_key".to_string(), Duration::from_secs(1), vec![4, 5, 6])
             .await;
-
-        // Should be present immediately
         assert!(cache.get("expire_key").await.is_some());
 
-        // Wait for expiration. The margin is wide on purpose: a tight one
-        // fails on a loaded machine rather than on a bug.
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::sleep(Duration::from_millis(1500)).await;
         assert!(cache.get("expire_key").await.is_none());
     }
 
