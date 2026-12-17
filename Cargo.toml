@@ -28,7 +28,7 @@ sqlx = { version = "0.8.2", features = [
 ] }
 thiserror = "2.0.3"
 uuid = { version = "1.11.0", features = ["serde", "v4"] }
-toxi-macros = { version = "3", path = "../toxi-macros" }
+toxi-macros = { version = "3" }
 regex = "1.10"
 once_cell = "1.19"
 tokio = { version = "1.42.0", features = ["full"] }
@@ -36,3 +36,10 @@ tokio = { version = "1.42.0", features = ["full"] }
 [dev-dependencies]
 tempfile = "3.13"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+
+# Local development builds against the tree, not the registry. A patch
+# section only applies when this crate is the root being built, so it does
+# not follow the crate into anyone else's build - unlike a path on the
+# dependency itself, which makes the crate unusable as a git dependency.
+[patch.crates-io]
+toxi-macros = { path = "../toxi-macros" }
