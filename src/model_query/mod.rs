@@ -275,6 +275,21 @@ impl<M: Model> ModelQuery<M> {
     /// Add a custom filter group (AND or OR).
     /// Useful for building filter groups programmatically.
     pub fn where_group(mut self, group: FilterGroup) -> Self {
+        // Every other filter method checks its column. A group arrives with
+        // its columns already chosen, so they are checked here instead of
+        // going into the statement unexamined.
+        if let Some(bad) = group
+            .filters()
+            .iter()
+            .map(Filter::column)
+            .find(|c| !is_valid_identifier(c))
+        {
+            self.build_error = Some(QueryBuildError::InvalidIdentifier {
+                kind: "column",
+                value: bad.to_string(),
+            });
+            return self;
+        }
         self.filters.push(NestedFilter::Group(group));
         self
     }

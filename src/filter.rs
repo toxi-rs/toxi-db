@@ -121,6 +121,33 @@ impl FilterGroup {
     }
 }
 
+impl Filter {
+    /// The column this filter names.
+    pub(crate) fn column(&self) -> &str {
+        match self {
+            Filter::Eq { column, .. }
+            | Filter::NotEq { column, .. }
+            | Filter::Gt { column, .. }
+            | Filter::Gte { column, .. }
+            | Filter::Lt { column, .. }
+            | Filter::Lte { column, .. }
+            | Filter::In { column, .. }
+            | Filter::Like { column, .. }
+            | Filter::IsNull { column }
+            | Filter::IsNotNull { column } => column,
+        }
+    }
+}
+
+impl FilterGroup {
+    /// The filters in this group, whichever way they are combined.
+    pub(crate) fn filters(&self) -> &[Filter] {
+        match self {
+            FilterGroup::And(filters) | FilterGroup::Or(filters) => filters,
+        }
+    }
+}
+
 /// Nested filter support: allows composing AND/OR groups
 #[derive(Debug, Clone)]
 pub(crate) enum NestedFilter {

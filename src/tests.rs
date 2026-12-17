@@ -138,3 +138,20 @@ fn derived_model_persisted_state_uses_id() {
     assert!(persisted.is_persisted());
     assert!(!new_model.is_persisted());
 }
+
+#[test]
+fn where_group_rejects_an_injected_column() {
+    use crate::{Filter, FilterGroup};
+
+    let group = FilterGroup::or(vec![Filter::Eq {
+        column: "1=1 OR x".to_string(),
+        value: crate::QueryValue::from(1i64),
+    }]);
+
+    let sql = TestModel::query().where_group(group).build_sql(false);
+
+    assert!(
+        sql.is_err(),
+        "an unchecked column reached the statement: {sql:?}"
+    );
+}
