@@ -70,12 +70,20 @@ impl DbInspector for GenericInspector {
                 }))
             },
             _ => {
-                // Implement for PG/MySQL similarly using information_schema
-                // Use parameterized query to prevent SQL injection
-                // Cast columns to TEXT to help Any driver with type mapping
-                let sql = "SELECT column_name::text, data_type::text, is_nullable::text 
-                     FROM information_schema.columns 
-                     WHERE table_name = $1 AND table_schema = current_schema()";
+                // information_schema on both, but the placeholder and the
+                // casts are not portable: MySQL has no ::text and wants ?.
+                let sql = match self.db_type {
+                    DatabaseType::MySql => {
+                        "SELECT column_name, data_type, is_nullable \
+                         FROM information_schema.columns \
+                         WHERE table_name = ? AND table_schema = DATABASE()"
+                    }
+                    _ => {
+                        "SELECT column_name::text, data_type::text, is_nullable::text \
+                         FROM information_schema.columns \
+                         WHERE table_name = $1 AND table_schema = current_schema()"
+                    }
+                };
                 let rows = sqlx::query(sql)
                     .bind(table_name)
                     .fetch_all(&self.pool)

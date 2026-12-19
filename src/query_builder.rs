@@ -211,6 +211,50 @@ mod injection {
         assert!(last.contains(r"\\"), "backslash not doubled for MySQL: {last}");
     }
 
+    /// The value set before dialect() and the one set after it must be
+    /// escaped the same way. Deferring to build() is what makes that true;
+    /// escaping as each where_eq ran left the earlier value on SQLite rules.
+    #[test]
+    fn every_value_is_escaped_by_the_dialect_whenever_it_was_set() {
+        let evil = r"a\' OR 1=1 -- ";
+        let built = QueryBuilder::new("t")
+            .where_eq("before", evil)
+            .dialect(crate::DatabaseType::MySql)
+            .where_eq("after", evil)
+            .build()
+            .unwrap();
+        let doubled = built.matches(r"\\").count();
+        assert_eq!(
+            doubled, 2,
+            "both values should have their backslash doubled for MySQL: {built}"
+        );
+        assert_eq!(
+            built.matches("''").count(),
+            2,
+            "both values should have their quote doubled: {built}"
+        );
+    }
+
+    /// Last call wins, and it applies to everything.
+    #[test]
+    fn the_last_dialect_set_is_the_one_used() {
+        let evil = r"a\b";
+        let mysql = QueryBuilder::new("t")
+            .dialect(crate::DatabaseType::Sqlite)
+            .where_eq("n", evil)
+            .dialect(crate::DatabaseType::MySql)
+            .build()
+            .unwrap();
+        let sqlite = QueryBuilder::new("t")
+            .dialect(crate::DatabaseType::MySql)
+            .where_eq("n", evil)
+            .dialect(crate::DatabaseType::Sqlite)
+            .build()
+            .unwrap();
+        assert!(mysql.contains(r"\\"), "MySQL should double the backslash: {mysql}");
+        assert!(!sqlite.contains(r"\\"), "SQLite should leave it alone: {sqlite}");
+    }
+
     #[test]
     fn an_empty_select_list_is_refused() {
         assert!(QueryBuilder::new("users").select(&[]).build().is_err());
