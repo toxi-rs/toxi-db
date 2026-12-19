@@ -4,6 +4,35 @@ Per-crate history extracted from the monolith changelog
 ([meshackbahati/toxi](https://github.com/meshackbahati/toxi/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
+## 4.0.0 - 2026-12-18
+
+### Security
+
+- `QueryBuilder` put the table, the select list and the columns given to `where_eq` and `order_by` into the statement unchecked, so a sort column taken from a query string was SQL injection. Identifiers are validated where they are given.
+- `escape_sql_literal` only doubled the quote, so on MySQL a backslash escaped it, the next quote closed the string and the rest of the value ran as SQL. It takes the dialect now. `where_eq` also escaped as soon as the filter was added, reading whatever dialect was set at that moment, so `.where_eq(..).dialect(MySql)` escaped by the wrong rules and injected while `.dialect(MySql).where_eq(..)` was safe. It keeps the column and value raw and escapes in `build()`, where the dialect is final.
+- `where_group` did not validate its columns, so a group built from request data went into the statement unexamined.
+- The table name from `Model::table_name()` went straight into `format!` in the provided `Model` methods and in every relation loader, so a model whose table name was crafted or taken from input was SQL injection. `checked_table` refuses anything that is not a plain identifier.
+- The SQLite inspector interpolated the table name into a `PRAGMA`, which takes no binds, so a crafted name could run any statement including `DROP TABLE`. It binds through `pragma_table_info`.
+
+### Added
+
+- `sqlx-full` feature, for `sqlx::query!`, `query_as!` and `migrate!`.
+
+### Changed
+
+- **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`.
+- **Breaking:** `QueryBuilder::build()` refuses an empty select list. `select(&[])` used to produce `SELECT  FROM users`.
+- **Breaking:** the default `Model::restore` returns an error. It used to run SQL that matched nothing and return `Ok`. The derive overrides it.
+- **Breaking:** sqlx is built without `macros` and `migrate`, so `sqlx::query!`, `query_as!` and `migrate!` through `toxi_db::sqlx` need `sqlx-full`.
+- `filter_in(col, [])` emits `1 = 0`. It was `IN ()`: no match on SQLite, a syntax error on PostgreSQL and MySQL.
+- `Pagination::from_page` clamps `per_page` to 1000 and errors on a page that overflows the offset.
+- **Breaking:** `QueryBuilder::build()` reports a rejected identifier as `OrmError::InvalidIdentifier { kind, value }`, the variant the rest of the crate already used, rather than `OrmError::Validation(String)`. `Validation` is left for the empty select list, which is not an identifier problem.
+
+### Fixed
+
+- Requoting a backtick identifier for PostgreSQL panicked on an unterminated backtick, and did not double a quote inside the name.
+- `or()` discarded its closure's build error, so a rejected column ran the query with fewer filters than it was given.
+
 ## 3.2.1 - 2026-12-17
 
 ### Changed
@@ -11,11 +40,11 @@ which remains the full documentation hub.
 - Crate description. It claimed performance the public benchmarks do not
   support, or an ORM where the point is the SQL you write yourself.
 
-## 3.2.0 - 2026-12-17
+## 3.2.0 - 2026-12-16
 
 - Split into modules; no file is over 500 lines.
 
-## [3.1.1] - 2026-09-28
+## 3.1.1 - 2026-09-28
 
 - **toxi-db** (`3.1.1`): `QueryCache::get` serves hits under a single
   shared read plus the recency write instead of three acquisitions

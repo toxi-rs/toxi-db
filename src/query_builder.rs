@@ -13,7 +13,9 @@ pub struct QueryBuilder {
     rejected: Option<String>,
     table: String,
     select_fields: Vec<String>,
-    where_clauses: Vec<String>,
+    /// Column and the raw value. Escaping waits for `build`, because
+    /// `dialect` is a setter and may still be called after this.
+    where_clauses: Vec<(String, String)>,
     order_by: Vec<String>,
     limit: Option<usize>,
     offset: Option<usize>,
@@ -55,7 +57,7 @@ impl QueryBuilder {
     pub fn where_eq(mut self, column: &str, value: &str) -> Self {
         self.note(reject(&[column]));
         self.where_clauses
-            .push(format!("{} = '{}'", column, escape_sql_literal(value, self.dialect)));
+            .push((column.to_string(), value.to_string()));
         self
     }
 
@@ -96,9 +98,13 @@ impl QueryBuilder {
     /// `WHERE` returns the table.
     pub fn build(&self) -> Result<String, OrmError> {
         if let Some(bad) = &self.rejected {
-            return Err(OrmError::Validation(format!(
-                "not a valid SQL identifier: {bad:?}"
-            )));
+            return Err(OrmError::InvalidIdentifier {
+                kind: "query builder identifier",
+                value: bad.clone(),
+            });
+        }
+        if self.select_fields.is_empty() {
+            return Err(OrmError::Validation("select list is empty".to_string()));
         }
         Ok(self.build_checked())
     }
@@ -111,7 +117,12 @@ impl QueryBuilder {
         );
 
         if !self.where_clauses.is_empty() {
-            query.push_str(&format!(" WHERE {}", self.where_clauses.join(" AND ")));
+            let clauses: Vec<String> = self
+                .where_clauses
+                .iter()
+                .map(|(col, val)| format!("{} = '{}'", col, escape_sql_literal(val, self.dialect)))
+                .collect();
+            query.push_str(&format!(" WHERE {}", clauses.join(" AND ")));
         }
 
         if !self.order_by.is_empty() {
@@ -179,5 +190,29 @@ mod injection {
     #[test]
     fn a_star_select_is_not_an_identifier_error() {
         assert!(QueryBuilder::new("users").select(&["*"]).build().is_ok());
+    }
+
+    // dialect() used to be read when where_eq ran, so setting it afterwards
+    // escaped the value by SQLite's rules and left MySQL injectable.
+    #[test]
+    fn the_dialect_still_applies_when_it_is_set_last() {
+        let evil = r#"x\' OR 1=1 -- "#;
+        let first = QueryBuilder::new("t")
+            .dialect(crate::DatabaseType::MySql)
+            .where_eq("n", evil)
+            .build()
+            .unwrap();
+        let last = QueryBuilder::new("t")
+            .where_eq("n", evil)
+            .dialect(crate::DatabaseType::MySql)
+            .build()
+            .unwrap();
+        assert_eq!(first, last, "escaping depended on call order");
+        assert!(last.contains(r"\\"), "backslash not doubled for MySQL: {last}");
+    }
+
+    #[test]
+    fn an_empty_select_list_is_refused() {
+        assert!(QueryBuilder::new("users").select(&[]).build().is_err());
     }
 }
