@@ -6,6 +6,10 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-18
 
+### Fixed
+
+- `DbPool::connect` opened the generic `AnyPool` and the concrete backend pool at `max_connections` each, so a pool configured for 10 opened 20 against the server and the real ceiling was double what the application set. On a server with its own connection limit that is hit at half the expected load. `max_connections` is now the total and the two pools share it. A `max_connections` of 1 is the one exception, giving each pool one, because a pool of zero cannot connect; this is documented on `connect_with_options`.
+
 ### Security
 
 - `QueryBuilder` put the table, the select list and the columns given to `where_eq` and `order_by` into the statement unchecked, so a sort column taken from a query string was SQL injection. Identifiers are validated where they are given.

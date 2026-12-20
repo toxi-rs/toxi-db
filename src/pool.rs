@@ -52,6 +52,22 @@ impl PoolOptions {
 }
 
 
+/// Divide the configured ceiling between the generic pool and the
+/// concrete one, so the number a caller sets is the number of connections
+/// the server sees.
+///
+/// Returns `(generic, concrete)`. With no concrete pool the generic one
+/// gets all of it. A ceiling of 1 gives each pool 1, because a pool of
+/// zero cannot connect at all.
+fn split_connections(max_conns: u32, has_concrete: bool) -> (u32, u32) {
+    if !has_concrete {
+        return (max_conns.max(1), 0);
+    }
+    let concrete = (max_conns / 2).max(1);
+    let generic = max_conns.saturating_sub(concrete).max(1);
+    (generic, concrete)
+}
+
 /// Database connection pool wrapper
 #[derive(Clone, Debug)]
 pub struct DbPool {
@@ -70,6 +86,14 @@ impl DbPool {
     }
 
     /// Connect to a database using a URL with custom options
+    ///
+    /// `max_connections` is the total this pool will ever open against the
+    /// server, not a per-pool figure. A `DbPool` holds two sqlx pools, the
+    /// generic one the query builder runs on and a concrete one behind
+    /// [`pg_pool`](Self::pg_pool) and friends for `query_as` with
+    /// `FromRow`, and the budget is split between them. The one exception
+    /// is a `max_connections` of 1, where each gets one, because a pool of
+    /// zero cannot connect.
     pub async fn connect_with_options(url: &str, options: PoolOptions) -> Result<Self> {
         sqlx::any::install_default_drivers();
         let max_conns = if url.contains(":memory:") {
@@ -77,6 +101,15 @@ impl DbPool {
         } else {
             options.max_connections
         };
+
+        // Every supported backend has a concrete pool alongside the
+        // generic one, so the budget is always shared.
+        let db_type_for_split = parse_database_type(url)?;
+        let (any_conns, concrete_conns) = split_connections(max_conns, true);
+        // min_connections is a floor, so it cannot be left above the
+        // ceiling it is now sharing.
+        let any_min = options.min_connections.min(any_conns);
+        let concrete_min = options.min_connections.min(concrete_conns);
 
         if let Some(path) = sqlite_path_from_url(url) {
             if let Some(parent) = path.parent() {
@@ -90,13 +123,13 @@ impl DbPool {
             }
         }
 
-        let db_type = parse_database_type(url)?;
+        let db_type = db_type_for_split;
 
         // Create concrete pool for escape hatch (enables query_as with FromRow)
         let pg_pool = if matches!(db_type, DatabaseType::Postgres) {
             let mut opts = PgPoolOptions::new()
-                .max_connections(max_conns)
-                .min_connections(options.min_connections)
+                .max_connections(concrete_conns)
+                .min_connections(concrete_min)
                 .acquire_timeout(options.connect_timeout);
             if let Some(idle_timeout) = options.idle_timeout {
                 opts = opts.idle_timeout(idle_timeout);
@@ -108,8 +141,8 @@ impl DbPool {
 
         let mysql_pool = if matches!(db_type, DatabaseType::MySql) {
             let mut opts = MySqlPoolOptions::new()
-                .max_connections(max_conns)
-                .min_connections(options.min_connections)
+                .max_connections(concrete_conns)
+                .min_connections(concrete_min)
                 .acquire_timeout(options.connect_timeout);
             if let Some(idle_timeout) = options.idle_timeout {
                 opts = opts.idle_timeout(idle_timeout);
@@ -121,8 +154,8 @@ impl DbPool {
 
         let sqlite_pool = if matches!(db_type, DatabaseType::Sqlite) {
             let mut opts = SqlitePoolOptions::new()
-                .max_connections(max_conns)
-                .min_connections(options.min_connections)
+                .max_connections(concrete_conns)
+                .min_connections(concrete_min)
                 .acquire_timeout(options.connect_timeout);
             if let Some(idle_timeout) = options.idle_timeout {
                 opts = opts.idle_timeout(idle_timeout);
@@ -133,8 +166,8 @@ impl DbPool {
         };
 
         let mut pool_options = AnyPoolOptions::new()
-            .max_connections(max_conns)
-            .min_connections(options.min_connections)
+            .max_connections(any_conns)
+            .min_connections(any_min)
             .acquire_timeout(options.connect_timeout);
 
         if let Some(idle_timeout) = options.idle_timeout {
@@ -381,5 +414,38 @@ impl Database for DbPool {
             pool: self.pool.clone(),
             db_type: self.db_type,
         })
+    }
+}
+
+#[cfg(test)]
+mod budget_tests {
+    use super::split_connections;
+
+    /// A `DbPool` holds two sqlx pools. The number the caller configured
+    /// has to be what the database server sees, or a pool of 10 opens 20
+    /// and the server's own limit is hit at half the expected load.
+    #[test]
+    fn the_configured_ceiling_is_the_total() {
+        for max in [2u32, 4, 10, 25, 100] {
+            let (generic, concrete) = split_connections(max, true);
+            assert_eq!(
+                generic + concrete,
+                max,
+                "a ceiling of {max} became {generic} + {concrete}"
+            );
+            assert!(generic >= 1 && concrete >= 1);
+        }
+    }
+
+    /// Neither pool can be zero, so one connection means one each. That is
+    /// the only case where the total is above what was asked for.
+    #[test]
+    fn one_connection_gives_each_pool_one() {
+        assert_eq!(split_connections(1, true), (1, 1));
+    }
+
+    #[test]
+    fn without_a_concrete_pool_the_generic_one_gets_it_all() {
+        assert_eq!(split_connections(10, false), (10, 0));
     }
 }
