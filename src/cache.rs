@@ -12,13 +12,22 @@
 //!     QueryCache::with_capacity(1000)
 //! });
 //!
-//! // Cache a query result
-//! let users = CACHE
-//!     .get_or_insert("active_users", Duration::from_secs(60), || async {
-//!         User::query().filter_eq("status", "active").fetch_all(&db).await
-//!     })
-//!     .await?;
+//! // Read a cached result, or run the query and keep it.
+//! let users: Vec<u8> = match CACHE.get("active_users").await {
+//!     Some(bytes) => bytes,
+//!     None => {
+//!         let rows = User::query().filter_eq("status", "active").fetch_all(&db).await?;
+//!         let bytes = serde_json::to_vec(&rows)?;
+//!         CACHE
+//!             .insert("active_users".to_string(), Duration::from_secs(60), bytes.clone())
+//!             .await;
+//!         bytes
+//!     }
+//! };
 //! ```
+//!
+//! The cache stores bytes, so serialize on the way in and deserialize on
+//! the way out. `remove`, `invalidate_prefix` and `clear` drop entries.
 
 use std::collections::HashMap;
 use std::sync::Arc;

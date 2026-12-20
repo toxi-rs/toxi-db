@@ -115,14 +115,20 @@ impl DbTransaction {
     /// Savepoints allow partial rollbacks within a larger transaction.
     /// The savepoint name must be unique within the transaction.
     ///
+    /// The closure takes `tx` by reference, so clone it into the async
+    /// block before using it.
+    ///
     /// Example:
     /// ```ignore
-    /// pool.with_transaction(|tx| async move {
-    ///     tx.execute("INSERT INTO users ...").await?;
-    ///     tx.create_savepoint("my_savepoint").await?;
-    ///     match tx.execute("UPDATE ...").await {
-    ///         Ok(_) => tx.release_savepoint("my_savepoint").await,
-    ///         Err(_) => tx.rollback_to_savepoint("my_savepoint").await,
+    /// pool.with_transaction(|tx| {
+    ///     let tx = tx.clone();
+    ///     async move {
+    ///         tx.execute_sql(query("INSERT INTO users ...")).await?;
+    ///         tx.create_savepoint("my_savepoint").await?;
+    ///         match tx.execute_sql(query("UPDATE ...")).await {
+    ///             Ok(_) => tx.release_savepoint("my_savepoint").await,
+    ///             Err(_) => tx.rollback_to_savepoint("my_savepoint").await,
+    ///         }
     ///     }
     /// }).await?;
     /// ```
@@ -177,7 +183,12 @@ impl DbTransaction {
 }
 
 /// A savepoint-based nested transaction.
-/// Automatically rolls back to the savepoint on drop if not committed.
+///
+/// Rolling back needs to await, and `Drop` cannot, so close a savepoint
+/// explicitly: `commit` to release it, `rollback` to undo back to it.
+/// A savepoint that goes out of scope without either leaves the parent
+/// transaction holding it, and the parent's own commit or rollback then
+/// decides its fate.
 pub struct SavepointTransaction<'a> {
     name: String,
     parent: &'a DbTransaction,
