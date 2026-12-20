@@ -80,7 +80,12 @@ validated where they are given, so a sort column taken from a query string
 is rejected rather than interpolated:
 
 ```rust
-let sql = qb.select(&["id", "name"]).where_eq("id", "1").build()?;
+use toxi_db::{OrmError, QueryBuilder};
+
+fn widgets_sql() -> std::result::Result<String, OrmError> {
+    let qb = QueryBuilder::new("widgets");
+    qb.select(&["id", "name"]).where_eq("id", "1").build()
+}
 ```
 
 `sqlx::query!`, `query_as!` and `migrate!` through `toxi_db::sqlx` are behind
