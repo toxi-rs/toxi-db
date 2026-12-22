@@ -181,18 +181,34 @@ where
 
         #[allow(deprecated)]
         let rows = db.fetch_all(sql_query).await?;
-        let mut grouped = HashMap::<i64, Option<C>>::new();
-        for parent_id in parent_ids {
-            grouped.insert(*parent_id, None);
-        }
+        let mut grouped = group_one::<C>(parent_ids);
 
         for row in rows {
             let fk_value: i64 = row.try_get(foreign_key)?;
             let child = C::from_row(&row)?;
-            grouped.entry(fk_value).or_insert(Some(child));
+            place_one(&mut grouped, fk_value, child);
         }
 
         Ok(grouped)
+    }
+}
+
+/// Every parent starts with nothing against its name, so a parent with no
+/// child still appears in the map.
+fn group_one<C>(parent_ids: &[i64]) -> HashMap<i64, Option<C>> {
+    parent_ids.iter().map(|id| (*id, None)).collect()
+}
+
+/// Put a child against its parent.
+///
+/// The slot is already there and holding `None`, so this has to overwrite
+/// it rather than insert. A relation that is one to one keeps the first
+/// row it is given and ignores any others.
+fn place_one<C>(grouped: &mut HashMap<i64, Option<C>>, parent_id: i64, child: C) {
+    if let Some(slot) = grouped.get_mut(&parent_id) {
+        if slot.is_none() {
+            *slot = Some(child);
+        }
     }
 }
 
@@ -262,5 +278,49 @@ where
         }
 
         Ok(grouped)
+    }
+}
+
+#[cfg(test)]
+mod one_to_one {
+    use super::{group_one, place_one};
+
+    /// The parent slots are seeded with `None`, so placing a child has to
+    /// overwrite. Leaving them seeded gave every parent `None` however
+    /// many rows came back.
+    #[test]
+    fn a_matched_child_reaches_its_parent() {
+        let mut grouped = group_one::<&str>(&[1, 2, 3]);
+        place_one(&mut grouped, 2, "profile for two");
+
+        assert_eq!(grouped[&2], Some("profile for two"));
+        assert_eq!(grouped[&1], None);
+        assert_eq!(grouped[&3], None);
+    }
+
+    /// One to one: the first row wins and the rest are ignored.
+    #[test]
+    fn a_second_row_for_the_same_parent_is_ignored() {
+        let mut grouped = group_one::<&str>(&[1]);
+        place_one(&mut grouped, 1, "first");
+        place_one(&mut grouped, 1, "second");
+
+        assert_eq!(grouped[&1], Some("first"));
+    }
+
+    #[test]
+    fn a_child_whose_parent_was_not_asked_for_is_dropped() {
+        let mut grouped = group_one::<&str>(&[1, 2]);
+        place_one(&mut grouped, 99, "orphan");
+
+        assert_eq!(grouped.len(), 2);
+        assert!(!grouped.contains_key(&99));
+    }
+
+    #[test]
+    fn every_parent_appears_even_with_no_children() {
+        let grouped = group_one::<&str>(&[4, 5, 6]);
+        assert_eq!(grouped.len(), 3);
+        assert!(grouped.values().all(|v| v.is_none()));
     }
 }

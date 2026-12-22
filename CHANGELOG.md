@@ -8,6 +8,9 @@ which remains the full documentation hub.
 
 ### Fixed
 
+- `HasOne::eager_load` returned `None` for every parent, however many rows matched. Each parent was seeded into the map with `None` and the children were then placed with `or_insert`, which does nothing to an entry that is already there, so the seed was never replaced. Eager loading a one to one relation across a page of parents produced a map of the right shape with nothing in it, while the lazy accessor on the same relation worked, so the two disagreed. A matched child now reaches its parent, the first row wins where a one to one relation is handed several, and a parent with no child still appears in the map. `HasMany` was never affected.
+
+
 - `DbPool::connect` opened the generic `AnyPool` and the concrete backend pool at `max_connections` each, so a pool configured for 10 opened 20 against the server and the real ceiling was double what the application set. On a server with its own connection limit that is hit at half the expected load. `max_connections` is now the total and the two pools share it. A `max_connections` of 1 is the one exception, giving each pool one, because a pool of zero cannot connect; this is documented on `connect_with_options`.
 
 ### Security
