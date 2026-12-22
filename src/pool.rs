@@ -224,18 +224,37 @@ impl DbPool {
     // Concrete pool accessors (escape hatches)
     // ==========================================
 
-    /// Get the underlying PostgreSQL pool when connected to PostgreSQL.
-    /// Returns `None` if the database is MySQL or SQLite.
-    /// 
-    /// This enables use of `sqlx::query_as::<_, T>()` with `#[derive(FromRow)]`
-    /// models that use PostgreSQL-specific types (JSONB, arrays, etc.).
-    /// 
-    /// # Example
-    /// ```rust,ignore
-    /// let pg_pool = state.db.postgres_pool().expect("PostgreSQL required");
-    /// let users: Vec<User> = sqlx::query_as::<_, User>("SELECT * FROM users")
-    ///     .fetch_all(pg_pool)
+    /// The concrete PostgreSQL pool, or `None` on MySQL and SQLite.
+    ///
+    /// This is the escape hatch out of the ORM, and out of the portable
+    /// dialect with it. On this pool you write PostgreSQL's own SQL, with
+    /// `$1` placeholders and whatever vendor features you want, and hand it
+    /// to `sqlx::query_as` or to any ORM that adopts an sqlx pool.
+    ///
+    /// It is a second pool alongside the generic one, sharing the
+    /// `max_connections` budget. A transaction begun through
+    /// [`begin_transaction`](Database::begin_transaction) runs on the
+    /// generic pool and does not cover work done here.
+    ///
+    /// ```rust
+    /// use sqlx::FromRow;
+    /// use toxi_db::DbPool;
+    ///
+    /// #[derive(FromRow)]
+    /// struct User {
+    ///     id: i64,
+    ///     email: String,
+    /// }
+    ///
+    /// # async fn example(db: &DbPool) -> Result<(), sqlx::Error> {
+    /// let pool = db.postgres_pool().expect("a postgres url");
+    /// let users: Vec<User> = sqlx::query_as("SELECT id, email FROM users WHERE id > $1")
+    ///     .bind(0_i64)
+    ///     .fetch_all(pool)
     ///     .await?;
+    /// # let _ = users;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn postgres_pool(&self) -> Option<&PgPool> {
         self.pg_pool.as_ref()
@@ -257,18 +276,31 @@ impl DbPool {
     // Convenience methods for typed queries
     // ==========================================
 
-    /// Fetch all rows as a typed struct using the concrete PostgreSQL pool.
-    /// Returns an error if not connected to PostgreSQL.
-    /// 
-    /// # Example
-    /// ```rust,ignore
-    /// #[derive(sqlx::FromRow, Serialize)]
-    /// struct User { id: i64, email: String }
-    /// 
-    /// let users: Vec<User> = db.fetch_all_as(
-    ///     "SELECT * FROM users WHERE status = $1",
-    ///     |q| q.bind("active")
-    /// ).await?;
+    /// Fetch all rows as a typed struct on the concrete PostgreSQL pool.
+    ///
+    /// PostgreSQL only: on MySQL or SQLite this is
+    /// `sqlx::Error::Configuration`, and you want
+    /// [`mysql_pool`](Self::mysql_pool) or
+    /// [`sqlite_pool`](Self::sqlite_pool) with `sqlx::query_as` instead.
+    /// The SQL is not translated, so write PostgreSQL's placeholders.
+    ///
+    /// ```rust
+    /// use sqlx::FromRow;
+    /// use toxi_db::DbPool;
+    ///
+    /// #[derive(FromRow)]
+    /// struct User {
+    ///     id: i64,
+    ///     email: String,
+    /// }
+    ///
+    /// # async fn example(db: &DbPool) -> Result<(), sqlx::Error> {
+    /// let users: Vec<User> = db
+    ///     .fetch_all_as("SELECT id, email FROM users WHERE status = $1", |q| q.bind("active"))
+    ///     .await?;
+    /// # let _ = users;
+    /// # Ok(())
+    /// # }
     /// ```
     pub async fn fetch_all_as<T, F>(&self, sql: &str, binder: F) -> Result<Vec<T>>
     where

@@ -22,7 +22,26 @@ pub enum OrmError {
     InvalidPagination(&'static str),
 }
 
-/// Pagination parameters for database queries
+/// Pagination parameters for database queries.
+///
+/// ```rust
+/// use toxi_db::Pagination;
+///
+/// // Pages are 1-indexed.
+/// let p = Pagination::from_page(2, 20)?;
+/// assert_eq!((p.limit, p.offset), (20, 20));
+///
+/// // per_page is clamped, and the offset is computed from the clamped value.
+/// assert_eq!(Pagination::MAX_PER_PAGE, 1000);
+/// let clamped = Pagination::from_page(3, 5_000)?;
+/// assert_eq!((clamped.limit, clamped.offset), (1000, 2000));
+///
+/// // A page of 0, a per_page of 0, and an offset that would overflow are errors.
+/// assert!(Pagination::from_page(0, 20).is_err());
+/// assert!(Pagination::from_page(1, 0).is_err());
+/// assert!(Pagination::from_page(usize::MAX, 1000).is_err());
+/// # Ok::<(), toxi_db::OrmError>(())
+/// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pagination {
     pub limit: usize,

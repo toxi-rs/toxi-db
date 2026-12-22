@@ -1,37 +1,98 @@
 //! # Toxi Database
 //!
-//! A custom ORM built on `sqlx` providing async database access with
-//! relationships, migrations, soft deletes, eager loading, and query caching.
+//! Hand-written SQL that runs unchanged on SQLite, PostgreSQL and MySQL,
+//! with a small ORM over the top. Built on `sqlx`.
 //!
-//! ## Features
+//! Two layers, and you can take either without the other:
 //!
-//! - **Multi-database**: PostgreSQL, MySQL, and SQLite via `sqlx::Any`
-//! - **`#[derive(Model)]`**: Auto-generate table mapping, CRUD, and query builders
-//! - **Relationships**: `HasMany`, `HasOne`, `BelongsTo` with eager loading
-//! - **Soft deletes**: Automatic `deleted_at` column management
-//! - **Migrations**: Auto-diff migrations by comparing Rust structs to DB schema
-//! - **Query builder**: Type-safe filtering, ordering, pagination
-//! - **Transactions**: Savepoint-based nested transactions
+//! - A portable SQL layer. Write SQLite-flavoured SQL with `?` placeholders
+//!   and [`dialect::translate`] rewrites it for whatever the pool is
+//!   connected to. See the [`dialect`] module.
+//! - An ORM: [`Model`] and its derive, [`ModelQuery`], relations, soft
+//!   deletes, file migrations.
 //!
-//! ## Quick Start
+//! The ORM is optional at every level, which is a commitment rather than an
+//! afterthought. [`DbPool`] hands out the concrete `PgPool`, `MySqlPool` or
+//! `SqlitePool` it opened, so sqlx and any ORM built on sqlx can work the
+//! same connection. See `docs/bring-your-own-orm.md` in the repository.
 //!
-//! ```rust,ignore
-//! use toxi_db::{Model, DbPool, Database};
+//! ## Portable SQL
 //!
-//! #[derive(Model)]
+//! ```rust
+//! use toxi_db::{query, Database, DbPool};
+//!
+//! # async fn example() -> toxi_db::Result<()> {
+//! let db = DbPool::connect("sqlite::memory:").await?;
+//! db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL)")
+//!     .await?;
+//!
+//! // `?` here, `$1` on PostgreSQL.
+//! db.execute_sql(query("INSERT INTO users (name) VALUES (?)").bind("Ada"))
+//!     .await?;
+//! let rows = db
+//!     .fetch_all_sql(query("SELECT id FROM users WHERE name = ?").bind("Ada"))
+//!     .await?;
+//! assert_eq!(rows.len(), 1);
+//! # Ok(())
+//! # }
+//! ```
+//!
+//! Use [`query`] with `execute_sql` / `fetch_all_sql` / `fetch_one_sql`.
+//! `sqlx::query()` bakes the SQL into the query object before it can be
+//! rewritten, which is why the methods taking one are deprecated.
+//!
+//! ## The ORM
+//!
+//! ```rust
+//! extern crate toxi_db as toxi;
+//!
+//! use sqlx::FromRow;
+//! use toxi_db::{Database, DbPool, Model, SortDirection};
+//!
+//! #[derive(Model, FromRow)]
+//! #[model(table = "users")]
 //! struct User {
 //!     id: i64,
 //!     name: String,
-//!     email: String,
 //! }
 //!
 //! # async fn example() -> Result<(), Box<dyn std::error::Error>> {
 //! let db = DbPool::connect("sqlite::memory:").await?;
-//! let user = User::create(&db, "Alice", "alice@example.com").await?;
-//! let users = User::query().filter_eq("name", "Alice").fetch_all(&db).await?;
+//! db.execute("CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL)")
+//!     .await?;
+//!
+//! let mut user = User { id: 0, name: "Ada".to_string() };
+//! user.create(&db).await?;
+//!
+//! let found = User::query()
+//!     .filter_eq("name", "Ada")
+//!     .order_by("id", SortDirection::Asc)
+//!     .fetch_all(&db)
+//!     .await?;
+//! assert_eq!(found.len(), 1);
 //! # Ok(())
 //! # }
 //! ```
+//!
+//! The derive expands to `::toxi::db::` paths, so the facade name has to
+//! resolve: `extern crate toxi_db as toxi;` once per crate when toxi-db is
+//! used on its own. `FromRow` is sqlx's derive, so sqlx is a direct
+//! dependency either way.
+//!
+//! ## Features
+//!
+//! `sqlx-full` turns on `sqlx/macros` and `sqlx/migrate`, which is what
+//! `sqlx::query!`, `sqlx::query_as!` and `sqlx::migrate!` need when reached
+//! through the [`sqlx`] re-export. It is off by default because
+//! compile-time SQL checking is the most expensive part of sqlx to build
+//! and nothing here uses it. [`query`] and the `_sql` methods are the same
+//! either way.
+//!
+//! ## Further reading
+//!
+//! In the repository: `docs/dialect.md`, `docs/models.md`,
+//! `docs/queries.md`, `docs/bring-your-own-orm.md` and
+//! `docs/operations.md`.
 
 #[cfg(test)]
 extern crate self as toxi;

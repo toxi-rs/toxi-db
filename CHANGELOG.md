@@ -22,6 +22,13 @@ which remains the full documentation hub.
 
 - `sqlx-full` feature, for `sqlx::query!`, `query_as!` and `migrate!`.
 
+### Documentation
+
+- `docs/bring-your-own-orm.md`, with `tests/bring_your_own.rs` behind it. Three behaviours at the boundary between the ORM and the escape hatches had no written statement anywhere, and each is now a test. A transaction from `DbPool::begin_transaction` runs on the generic pool, so work done on the pool from `postgres_pool()` and friends is outside it and survives a rollback. `sqlite::memory:` gives each pool its own database and a `DbPool` holds two, so a SQLite escape hatch opens on an empty one and sees none of your tables; a file URL does. An outside implementation of `Database` compiles, but `DbTransaction` has no public constructor, so `begin_transaction` has to answer with an error.
+- `docs/dialect.md`, `docs/models.md`, `docs/queries.md` and `docs/operations.md`, with the README reduced to a map over them. Every example in all five, and in the module docs, compiles; the PostgreSQL and MySQL halves of the new test run against a live server.
+- DDL for an auto-numbered primary key is the one statement the dialect layer does not carry across the three backends, since they differ on the column type rather than a keyword. Said so, with the three spellings, rather than leaving it to be discovered.
+- Lifecycle hooks are called by the generated `create`, `update` and `delete`, and `#[derive(Model)]` writes the whole `Model` impl, so a derived model takes the default hook bodies and a second `impl Model` block to override one is a conflicting-implementation error. Documented with what to do instead.
+
 ### Changed
 
 - **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`.

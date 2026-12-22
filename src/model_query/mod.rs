@@ -229,14 +229,34 @@ impl<M: Model> ModelQuery<M> {
     /// Add an OR group of filters. All filters in the group are combined with OR,
     /// and the group is ANDed with other filters.
     ///
-    /// Example:
-    /// ```ignore
-    /// User::query()
+    /// A column the closure rejects is carried out to the outer query, so a
+    /// bad column fails the query rather than quietly dropping out of the
+    /// group and returning rows filtered by less than was asked for.
+    ///
+    /// ```rust
+    /// extern crate toxi_db as toxi;
+    /// use sqlx::FromRow;
+    /// use toxi_db::{DbPool, Model};
+    ///
+    /// #[derive(Model, FromRow)]
+    /// #[model(table = "users")]
+    /// struct User {
+    ///     id: i64,
+    ///     status: String,
+    ///     name: String,
+    ///     email: String,
+    /// }
+    ///
+    /// # async fn example(db: &DbPool) -> toxi_db::OrmResult<()> {
+    /// // WHERE status = ? AND (name LIKE ? OR email LIKE ?)
+    /// let found = User::query()
     ///     .filter_eq("status", "active")
     ///     .or(|q| q.filter_like("name", "%John%").filter_like("email", "%@example.com"))
-    ///     .fetch_all(&db)
+    ///     .fetch_all(db)
     ///     .await?;
-    /// // Generates: WHERE status = ? AND (name LIKE ? OR email LIKE ?)
+    /// # let _ = found;
+    /// # Ok(())
+    /// # }
     /// ```
     pub fn or<F>(mut self, build_fn: F) -> Self
     where

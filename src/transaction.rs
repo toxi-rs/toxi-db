@@ -115,22 +115,38 @@ impl DbTransaction {
     /// Savepoints allow partial rollbacks within a larger transaction.
     /// The savepoint name must be unique within the transaction.
     ///
-    /// The closure takes `tx` by reference, so clone it into the async
-    /// block before using it.
+    /// The name goes into the statement, so it must be a plain identifier:
+    /// ASCII alphanumerics and underscores. Anything else is
+    /// `sqlx::Error::Configuration`.
     ///
-    /// Example:
-    /// ```ignore
+    /// The closure of [`with_transaction`](crate::DbPool::with_transaction)
+    /// takes `tx` by reference, so clone it into the async block.
+    ///
+    /// ```rust
+    /// use toxi_db::{query, DbPool};
+    ///
+    /// # async fn example(pool: &DbPool) -> toxi_db::Result<u64> {
     /// pool.with_transaction(|tx| {
     ///     let tx = tx.clone();
     ///     async move {
-    ///         tx.execute_sql(query("INSERT INTO users ...")).await?;
-    ///         tx.create_savepoint("my_savepoint").await?;
-    ///         match tx.execute_sql(query("UPDATE ...")).await {
-    ///             Ok(_) => tx.release_savepoint("my_savepoint").await,
-    ///             Err(_) => tx.rollback_to_savepoint("my_savepoint").await,
+    ///         tx.execute_sql(query("INSERT INTO audit (what) VALUES (?)").bind("start"))
+    ///             .await?;
+    ///
+    ///         tx.create_savepoint("risky").await?;
+    ///         match tx.execute_sql(query("UPDATE ledger SET amount = ?").bind(1_i64)).await {
+    ///             Ok(n) => {
+    ///                 tx.release_savepoint("risky").await?;
+    ///                 Ok(n)
+    ///             }
+    ///             Err(_) => {
+    ///                 tx.rollback_to_savepoint("risky").await?;
+    ///                 Ok(0)
+    ///             }
     ///         }
     ///     }
-    /// }).await?;
+    /// })
+    /// .await
+    /// # }
     /// ```
     pub async fn create_savepoint(&self, name: &str) -> Result<()> {
         if !is_valid_identifier(name) {

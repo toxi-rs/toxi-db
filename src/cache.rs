@@ -5,29 +5,33 @@
 //!
 //! # Example
 //!
-//! ```ignore
+//! ```rust
+//! use std::time::Duration;
 //! use toxi_db::QueryCache;
 //!
-//! static CACHE: std::sync::LazyLock<QueryCache> = std::sync::LazyLock::new(|| {
-//!     QueryCache::with_capacity(1000)
-//! });
+//! # async fn example() {
+//! let cache = QueryCache::with_capacity(1000);
 //!
 //! // Read a cached result, or run the query and keep it.
-//! let users: Vec<u8> = match CACHE.get("active_users").await {
+//! let bytes = match cache.get("active_users").await {
 //!     Some(bytes) => bytes,
 //!     None => {
-//!         let rows = User::query().filter_eq("status", "active").fetch_all(&db).await?;
-//!         let bytes = serde_json::to_vec(&rows)?;
-//!         CACHE
-//!             .insert("active_users".to_string(), Duration::from_secs(60), bytes.clone())
+//!         // run the query, then serialise the rows
+//!         let fresh = serde_json::to_vec(&["ada", "grace"]).expect("serialise");
+//!         cache
+//!             .insert("active_users".to_string(), Duration::from_secs(60), fresh.clone())
 //!             .await;
-//!         bytes
+//!         fresh
 //!     }
 //! };
+//! # let _ = bytes;
+//! # }
 //! ```
 //!
 //! The cache stores bytes, so serialize on the way in and deserialize on
-//! the way out. `remove`, `invalidate_prefix` and `clear` drop entries.
+//! the way out. `remove`, `invalidate_prefix` and `clear` drop entries, and
+//! `len` / `is_empty` report the size. It is per process and in memory;
+//! for one shared between processes, use `toxi-cache`.
 
 use std::collections::HashMap;
 use std::sync::Arc;

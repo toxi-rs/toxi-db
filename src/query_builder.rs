@@ -1,9 +1,45 @@
 //! A string-building SQL builder for raw queries.
+//!
+//! The untyped sibling of [`ModelQuery`](crate::ModelQuery). It produces a
+//! `String` rather than running anything, for the cases where you are
+//! building SQL rather than loading rows.
+//!
+//! Two differences from `ModelQuery` are worth knowing before you pick it:
+//! values are escaped into the statement rather than bound, so it has to be
+//! told the dialect, and it has no model, so it cannot map rows back.
+//! Prefer `ModelQuery` when there is a model.
 
 use crate::error::OrmError;
 use crate::util::{escape_sql_literal, is_valid_identifier};
 
-/// A simplified SQL query builder for raw queries
+/// A simplified SQL query builder for raw queries.
+///
+/// Every identifier it is given, the table, the select list, the `where_eq`
+/// columns and the `order_by` columns, is checked against the
+/// plain-identifier rule as it arrives, and [`build`](Self::build) refuses
+/// the statement if any of them failed. A sort column taken from a query
+/// string is therefore safe to pass straight in.
+///
+/// ```rust
+/// use toxi_db::{DatabaseType, OrmError, QueryBuilder};
+///
+/// let sql = QueryBuilder::new("widgets")
+///     .dialect(DatabaseType::MySql)
+///     .select(&["id", "name"])
+///     .where_eq("status", "active")
+///     .order_by("created_at", "desc")
+///     .limit(20)
+///     .build()?;
+/// assert_eq!(
+///     sql,
+///     "SELECT id, name FROM widgets WHERE status = 'active' ORDER BY created_at DESC LIMIT 20"
+/// );
+///
+/// // An identifier that is not a plain name is refused, not interpolated.
+/// let attack = QueryBuilder::new("users").order_by("id; DROP TABLE users--", "asc").build();
+/// assert!(matches!(attack, Err(OrmError::InvalidIdentifier { .. })));
+/// # Ok::<(), OrmError>(())
+/// ```
 pub struct QueryBuilder {
     /// Which dialect the literals are escaped for. A backslash means
     /// something different on MySQL than on the other two.
@@ -96,6 +132,13 @@ impl QueryBuilder {
     /// Identifiers cannot be escaped, so an unchecked one goes in as written.
     /// Dropping the offending clause would be worse than failing: a lost
     /// `WHERE` returns the table.
+    ///
+    /// # Errors
+    ///
+    /// - [`OrmError::InvalidIdentifier`] for the first identifier that was
+    ///   not a plain name, carrying the value that was rejected.
+    /// - [`OrmError::Validation`] for an empty select list, which would
+    ///   otherwise produce `SELECT  FROM users`.
     pub fn build(&self) -> Result<String, OrmError> {
         if let Some(bad) = &self.rejected {
             return Err(OrmError::InvalidIdentifier {

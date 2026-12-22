@@ -77,19 +77,34 @@ impl<M: Model> ModelQuery<M> {
         Ok(row.try_get::<i64, _>("count")?)
     }
 
-    /// Fetch paginated results along with the total count.
-    /// Returns a tuple of (items, total_count).
-    /// The total_count reflects the number of rows matching the filters
-    /// (ignoring limit/offset), useful for building pagination UI.
+    /// Fetch a page of rows and the total that matched.
     ///
-    /// Example:
-    /// ```ignore
+    /// The count runs with the same filters and no limit or offset, so it
+    /// is the number of matching rows rather than the size of the page.
+    /// Two statements, not one.
+    ///
+    /// ```rust
+    /// extern crate toxi_db as toxi;
+    /// use sqlx::FromRow;
+    /// use toxi_db::{DbPool, Model, Pagination};
+    ///
+    /// #[derive(Model, FromRow)]
+    /// #[model(table = "users")]
+    /// struct User {
+    ///     id: i64,
+    ///     status: String,
+    /// }
+    ///
+    /// # async fn example(db: &DbPool) -> toxi_db::OrmResult<()> {
     /// let (users, total) = User::query()
     ///     .filter_eq("status", "active")
     ///     .paginate(Pagination::from_page(1, 20)?)
-    ///     .fetch_paginated(&db)
+    ///     .fetch_paginated(db)
     ///     .await?;
-    /// let total_pages = (total as f64 / 20.0).ceil() as usize;
+    /// let total_pages = (total + 19) / 20;
+    /// # let _ = (users, total_pages);
+    /// # Ok(())
+    /// # }
     /// ```
     pub async fn fetch_paginated(
         self,
