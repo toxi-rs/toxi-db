@@ -375,7 +375,10 @@ from the same scope, not `User::columns::EMAIL`.
 primary key.
 
 `TableSchema::to_create_sql(db_type)` renders it as a `CREATE TABLE`. It is
-what the CLI diffs against a live database to draft a migration; it is not
-intended as the way you create tables in an application, and the identity
-column it emits for SQLite is the one piece of DDL the dialect layer cannot
-normalise. Write the migration.
+a drafting aid, what the CLI diffs against a live database to start a
+migration from, and not the way to create tables in an application. Read
+what it gives you before you run it: for a `BigInt` primary key on SQLite
+it writes `BIGINT PRIMARY KEY AUTOINCREMENT`, and SQLite answers
+`AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY`. Identity
+columns are the one piece of DDL the dialect layer does not carry across
+the three backends. Write the migration.
