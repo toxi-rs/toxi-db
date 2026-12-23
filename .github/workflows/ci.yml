@@ -8,6 +8,27 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: toxi
+          POSTGRES_PASSWORD: toxi
+          POSTGRES_DB: toxidb
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U toxi"
+          --health-interval 5s --health-timeout 5s --health-retries 20
+      mysql:
+        image: mysql:8
+        env:
+          MYSQL_ROOT_PASSWORD: toxi
+          MYSQL_DATABASE: toxidb
+        ports: ["3306:3306"]
+        options: >-
+          --health-cmd "mysqladmin ping -ptoxi"
+          --health-interval 5s --health-timeout 5s --health-retries 30
+
     steps:
       - uses: actions/checkout@v5
       - uses: moonrepo/setup-rust@v1
@@ -28,4 +49,7 @@ jobs:
       - name: Check all targets
         run: cargo check --all-targets
       - name: Run tests
-        run: cargo test
+        env:
+          TOXI_TEST_PG_URL: postgres://toxi:toxi@127.0.0.1:5432/toxidb
+          TOXI_TEST_MYSQL_URL: mysql://root:toxi@127.0.0.1:3306/toxidb
+        run: cargo test --all-targets
