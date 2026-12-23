@@ -51,8 +51,8 @@ which remains the full documentation hub.
 
 ### Changed
 
-- Crate description. It claimed performance the public benchmarks do not
-  support, or an ORM where the point is the SQL you write yourself.
+- Crate description, so it says what the crate is rather than how it
+  compares.
 
 ## 3.2.0 - 2026-12-16
 
