@@ -165,3 +165,27 @@ pub use regex;
 
 #[cfg(test)]
 mod model_tests;
+
+// The README and the pages under docs/ are compiled as doctests, so an
+// example that stops matching the code fails the build instead of sitting
+// there misleading someone.
+#[cfg(doctest)]
+mod prose {
+    #[doc = include_str!("../README.md")]
+    pub struct Readme;
+
+    #[doc = include_str!("../docs/dialect.md")]
+    pub struct Dialect;
+
+    #[doc = include_str!("../docs/models.md")]
+    pub struct Models;
+
+    #[doc = include_str!("../docs/queries.md")]
+    pub struct Queries;
+
+    #[doc = include_str!("../docs/operations.md")]
+    pub struct Operations;
+
+    #[doc = include_str!("../docs/bring-your-own-orm.md")]
+    pub struct BringYourOwnOrm;
+}
