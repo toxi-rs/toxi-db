@@ -34,6 +34,36 @@ to the generic pool.
 For a SQLite file URL, the parent directory is created and the file is
 touched if it is not there, so a first run does not fail on a missing path.
 
+### Connecting lazily
+
+`DbPool::connect` opens a connection before it returns, so a bad URL fails
+at startup. `DbPool::connect_lazy` and `connect_lazy_with_options` return
+at once and open nothing until the first query. Use them where startup time
+is paid per request, such as a serverless function: a page that does not
+touch the database never waits for it. A wrong password or an unreachable
+host then shows up as an error on the first query.
+
+```rust
+use toxi_db::{DbPool, PoolOptions};
+
+# #[tokio::main(flavor = "current_thread")]
+# async fn main() -> toxi_db::Result<()> {
+let db = DbPool::connect_lazy_with_options(
+    "sqlite::memory:",
+    PoolOptions { max_connections: 2, ..PoolOptions::default() },
+)?;
+# let _ = db;
+# Ok(())
+# }
+```
+
+It is not async, but it needs a running Tokio runtime.
+
+`test_before_acquire` is on by default: a pooled connection is checked with
+a round trip before it is handed out, so one the server dropped is replaced
+instead of failing a query. Turning it off saves that round trip on every
+query.
+
 ### The connection budget
 
 `max_connections` is the total a `DbPool` opens against the server. It is

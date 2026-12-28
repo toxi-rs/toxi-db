@@ -2,16 +2,17 @@
 //! pools kept alongside it as an escape hatch.
 
 use crate::inspector::GenericInspector;
-use crate::util::{parse_database_type, sqlite_path_from_url};
 use crate::{dialect, Database, DatabaseType, DbInspector, DbTransaction, Result, SqlQuery};
 use async_trait::async_trait;
-use sqlx::any::{AnyPoolOptions, AnyRow};
-use sqlx::mysql::{MySqlPool, MySqlPoolOptions};
-use sqlx::postgres::{PgPool, PgPoolOptions, PgRow};
-use sqlx::sqlite::{SqlitePool, SqlitePoolOptions};
+use sqlx::any::AnyRow;
+use sqlx::mysql::MySqlPool;
+use sqlx::postgres::{PgPool, PgRow};
+use sqlx::sqlite::SqlitePool;
 use sqlx::AnyPool;
 use std::future::Future;
 use std::sync::Arc;
+
+mod build;
 use tokio::sync::Mutex;
 
 /// Connection pool configuration
@@ -27,6 +28,11 @@ pub struct PoolOptions {
     /// Delay between connection retries.
     /// Default: 1 second.
     pub connect_retry_delay: std::time::Duration,
+    /// Check a pooled connection with a round trip before handing it out.
+    /// Default: true. Off saves that round trip on every query, at the
+    /// cost of the first query on a connection the server already dropped
+    /// failing instead of being retried on a fresh one.
+    pub test_before_acquire: bool,
 }
 
 impl Default for PoolOptions {
@@ -38,6 +44,7 @@ impl Default for PoolOptions {
             idle_timeout: Some(std::time::Duration::from_secs(600)), // 10 minutes
             connect_retries: 0,
             connect_retry_delay: std::time::Duration::from_secs(1),
+            test_before_acquire: true,
         }
     }
 }
@@ -95,96 +102,30 @@ impl DbPool {
     /// is a `max_connections` of 1, where each gets one, because a pool of
     /// zero cannot connect.
     pub async fn connect_with_options(url: &str, options: PoolOptions) -> Result<Self> {
-        sqlx::any::install_default_drivers();
-        let max_conns = if url.contains(":memory:") {
-            1
-        } else {
-            options.max_connections
+        let plan = build::Plan::new(url, &options)?;
+        let pg_pool = match plan.pg {
+            Some(opts) => Some(opts.connect(url).await?),
+            None => None,
         };
-
-        // Every supported backend has a concrete pool alongside the
-        // generic one, so the budget is always shared.
-        let db_type_for_split = parse_database_type(url)?;
-        let (any_conns, concrete_conns) = split_connections(max_conns, true);
-        // min_connections is a floor, so it cannot be left above the
-        // ceiling it is now sharing.
-        let any_min = options.min_connections.min(any_conns);
-        let concrete_min = options.min_connections.min(concrete_conns);
-
-        if let Some(path) = sqlite_path_from_url(url) {
-            if let Some(parent) = path.parent() {
-                if !parent.as_os_str().is_empty() {
-                    std::fs::create_dir_all(parent)?;
-                }
-            }
-
-            if !path.exists() {
-                std::fs::File::create(&path)?;
-            }
-        }
-
-        let db_type = db_type_for_split;
-
-        // Create concrete pool for escape hatch (enables query_as with FromRow)
-        let pg_pool = if matches!(db_type, DatabaseType::Postgres) {
-            let mut opts = PgPoolOptions::new()
-                .max_connections(concrete_conns)
-                .min_connections(concrete_min)
-                .acquire_timeout(options.connect_timeout);
-            if let Some(idle_timeout) = options.idle_timeout {
-                opts = opts.idle_timeout(idle_timeout);
-            }
-            Some(opts.connect(url).await?)
-        } else {
-            None
+        let mysql_pool = match plan.mysql {
+            Some(opts) => Some(opts.connect(url).await?),
+            None => None,
         };
-
-        let mysql_pool = if matches!(db_type, DatabaseType::MySql) {
-            let mut opts = MySqlPoolOptions::new()
-                .max_connections(concrete_conns)
-                .min_connections(concrete_min)
-                .acquire_timeout(options.connect_timeout);
-            if let Some(idle_timeout) = options.idle_timeout {
-                opts = opts.idle_timeout(idle_timeout);
-            }
-            Some(opts.connect(url).await?)
-        } else {
-            None
+        let sqlite_pool = match plan.sqlite {
+            Some(opts) => Some(opts.connect(url).await?),
+            None => None,
         };
-
-        let sqlite_pool = if matches!(db_type, DatabaseType::Sqlite) {
-            let mut opts = SqlitePoolOptions::new()
-                .max_connections(concrete_conns)
-                .min_connections(concrete_min)
-                .acquire_timeout(options.connect_timeout);
-            if let Some(idle_timeout) = options.idle_timeout {
-                opts = opts.idle_timeout(idle_timeout);
-            }
-            Some(opts.connect(url).await?)
-        } else {
-            None
-        };
-
-        let mut pool_options = AnyPoolOptions::new()
-            .max_connections(any_conns)
-            .min_connections(any_min)
-            .acquire_timeout(options.connect_timeout);
-
-        if let Some(idle_timeout) = options.idle_timeout {
-            pool_options = pool_options.idle_timeout(idle_timeout);
-        }
 
         // Attempt connection with retries
         let mut last_error = None;
         let max_attempts = options.connect_retries + 1; // +1 for the initial attempt
 
         for attempt in 0..max_attempts {
-            let pool_options = pool_options.clone();
-            match pool_options.connect(url).await {
+            match plan.any.clone().connect(url).await {
                 Ok(any_pool) => {
                     return Ok(Self {
                         pool: any_pool,
-                        db_type,
+                        db_type: plan.db_type,
                         pg_pool,
                         mysql_pool,
                         sqlite_pool,
