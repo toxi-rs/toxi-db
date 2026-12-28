@@ -1,20 +1,17 @@
 //! # Toxi Database
 //!
-//! Hand-written SQL that runs unchanged on SQLite, PostgreSQL and MySQL,
-//! with a small ORM over the top. Built on `sqlx`.
+//! Write SQL once and run it on SQLite, PostgreSQL and MySQL, with a small
+//! ORM on top. Built on `sqlx`.
 //!
-//! Two layers, and you can take either without the other:
-//!
-//! - A portable SQL layer. Write SQLite-flavoured SQL with `?` placeholders
-//!   and [`dialect::translate`] rewrites it for whatever the pool is
-//!   connected to. See the [`dialect`] module.
+//! - Portable SQL: write SQLite-style SQL with `?` placeholders and it is
+//!   rewritten for the backend you are connected to. See [`dialect`].
 //! - An ORM: [`Model`] and its derive, [`ModelQuery`], relations, soft
-//!   deletes, file migrations.
+//!   deletes, SQL file migrations.
 //!
-//! The ORM is optional at every level, which is a commitment rather than an
-//! afterthought. [`DbPool`] hands out the concrete `PgPool`, `MySqlPool` or
-//! `SqlitePool` it opened, so sqlx and any ORM built on sqlx can work the
-//! same connection. See `docs/bring-your-own-orm.md` in the repository.
+//! The ORM is optional. [`DbPool`] hands out the underlying `PgPool`,
+//! `MySqlPool` or `SqlitePool`, so plain sqlx or any ORM built on sqlx can
+//! share the connection. See `docs/bring-your-own-orm.md` in the
+//! repository.
 //!
 //! ## Portable SQL
 //!
@@ -38,8 +35,7 @@
 //! ```
 //!
 //! Use [`query`] with `execute_sql` / `fetch_all_sql` / `fetch_one_sql`.
-//! `sqlx::query()` bakes the SQL into the query object before it can be
-//! rewritten, which is why the methods taking one are deprecated.
+//! Statements built with `sqlx::query()` are sent as written.
 //!
 //! ## The ORM
 //!
@@ -74,19 +70,15 @@
 //! # }
 //! ```
 //!
-//! The derive expands to `::toxi::db::` paths, so the facade name has to
-//! resolve: `extern crate toxi_db as toxi;` once per crate when toxi-db is
-//! used on its own. `FromRow` is sqlx's derive, so sqlx is a direct
-//! dependency either way.
+//! When you use toxi-db without the `toxi` facade, add
+//! `extern crate toxi_db as toxi;` once per crate. `FromRow` is sqlx's
+//! derive, so sqlx is a direct dependency either way.
 //!
 //! ## Features
 //!
 //! `sqlx-full` turns on `sqlx/macros` and `sqlx/migrate`, which is what
 //! `sqlx::query!`, `sqlx::query_as!` and `sqlx::migrate!` need when reached
-//! through the [`sqlx`] re-export. It is off by default because
-//! compile-time SQL checking is the most expensive part of sqlx to build
-//! and nothing here uses it. [`query`] and the `_sql` methods are the same
-//! either way.
+//! through the [`sqlx`] re-export. It is off by default.
 //!
 //! ## Further reading
 //!

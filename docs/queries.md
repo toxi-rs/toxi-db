@@ -3,14 +3,13 @@
 Two builders, for two different jobs.
 
 `ModelQuery<M>` is typed to a model, binds its values, and returns `M`.
-Reach for it first. `QueryBuilder` is untyped, produces a `String`, and
-escapes its values into the statement. It exists for the cases where you are
-building SQL rather than loading rows.
+Use it first. `QueryBuilder` is untyped, produces a `String`, and escapes
+its values into the statement. Use it when you want SQL text rather than
+rows.
 
-Both check every identifier they are given against the same rule: a plain
-identifier is one or more ASCII alphanumerics and underscores, and nothing
-else. That is what makes a sort column taken from a query string safe to
-pass straight through.
+Both accept only plain identifiers for table and column names: ASCII
+letters, digits and underscores. That makes a sort column taken from a
+query string safe to pass straight through.
 
 ## ModelQuery
 
@@ -111,9 +110,7 @@ async fn either(db: &DbPool) -> toxi_db::OrmResult<Vec<User>> {
 }
 ```
 
-A column the closure rejected is carried out to the outer query rather than
-dropped, so a bad column fails the whole query instead of quietly returning
-rows that were filtered by less than you asked for.
+An invalid column inside the closure fails the whole query.
 
 `where_group(FilterGroup::Or(...))` and `where_group(FilterGroup::And(...))`
 take a group you built yourself, for when the shape of the filter is decided
@@ -171,13 +168,10 @@ fn sql() -> Result<String, OrmError> {
 }
 ```
 
-- The default dialect is SQLite, whose escaping rule PostgreSQL shares:
-  double the single quote. MySQL also needs the backslash doubled, because
-  its default `sql_mode` lets a backslash escape the quote after it. Call
-  `.dialect(DatabaseType::MySql)` when the statement runs there.
-- `dialect` may be called at any point in the chain, including after the
-  values. Escaping is deferred to `build()`, so the last dialect set is the
-  one every value is escaped by.
+- The default dialect is SQLite, which escapes the same way as PostgreSQL.
+  Call `.dialect(DatabaseType::MySql)` when the statement runs on MySQL.
+- `dialect` can go anywhere in the chain. Values are escaped in `build()`
+  using the last dialect set.
 - `order_by` takes a direction string and normalises it: anything matching
   `desc` without regard to case becomes `DESC`, everything else becomes
   `ASC`. The direction cannot carry SQL.
@@ -203,8 +197,7 @@ assert_eq!(good, "SELECT id FROM users");
 ```
 
 The table, the select list, the `where_eq` columns and the `order_by`
-columns are all checked. `build()` refuses the whole statement rather than
-dropping the offending clause: a lost `WHERE` returns the table.
+columns are all checked, and any bad one fails the whole statement.
 
 ## Pagination
 
@@ -231,6 +224,6 @@ assert!(Pagination::new(0, 0).is_err());
 # Ok::<(), toxi_db::OrmError>(())
 ```
 
-Note that the clamp happens inside `from_page`, so the offset is computed
-from the clamped `per_page`: page 3 at 5000 per page is offset 2000, not
-10000. Read `limit` back rather than assuming you got what you asked for.
+The offset is computed from the clamped `per_page`: page 3 at 5000 per page
+is offset 2000. Read `limit` back rather than assuming you got what you
+asked for.

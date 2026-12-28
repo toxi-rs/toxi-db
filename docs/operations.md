@@ -36,17 +36,11 @@ touched if it is not there, so a first run does not fail on a missing path.
 
 ### The connection budget
 
-`max_connections` is the total this pool will ever open against the server.
-A `DbPool` holds two sqlx pools, the generic one the ORM runs on and a
-concrete one behind `postgres_pool()` and friends, and the budget is split
-between them. A `max_connections` of 20 is 20 connections, not 40.
-
-The one exception is a `max_connections` of 1, where each pool gets one,
-because a pool of zero cannot connect. A URL containing `:memory:` is
-forced to 1 regardless of what you configured.
-
-`min_connections` is clamped to each pool's share, so it cannot sit above
-the ceiling it now shares.
+`max_connections` is the total a `DbPool` opens against the server. It is
+shared between the generic pool the ORM uses and the backend pool behind
+`postgres_pool()` and friends, so 20 means 20 connections in all. With a
+value of 1, each of the two pools gets one connection. A `:memory:` URL
+always uses 1.
 
 ## Transactions
 
@@ -76,9 +70,8 @@ The closure takes `&DbTransaction`, so clone it into the async block.
 `Database`, so anything written against `&impl Database`, every `Model`
 method and every `ModelQuery` included, runs inside the transaction.
 
-One thing it cannot do: `Database::begin_transaction` on a `DbTransaction`
-returns an error directing you to the savepoint methods. Use those for
-nesting.
+For nesting, use savepoints: `Database::begin_transaction` on a
+`DbTransaction` returns an error.
 
 ### Savepoints
 
@@ -105,10 +98,8 @@ plain-identifier rule and a name that fails it is
 
 `DbTransaction::begin_transaction` (the inherent one, not the trait method)
 returns a `SavepointTransaction` with a generated name, `commit` to release
-and `rollback` to undo. Rolling back needs to await and `Drop` cannot, so
-close it explicitly. One that goes out of scope without either leaves the
-savepoint held, and the parent transaction's own commit or rollback decides
-its fate.
+and `rollback` to undo. Always call one of the two: dropping it leaves the
+savepoint to the parent transaction's commit or rollback.
 
 ## Migrations
 
@@ -149,10 +140,10 @@ Applied versions are tracked in a `_migrations` table, created on demand
 with a backend-appropriate shape. `get_applied_migrations`,
 `get_pending_migrations`, `apply_migration(version)`,
 `rollback_migration(version)` and `rollback_migrations(steps)` are the rest
-of the surface. A rollback of a migration with an empty down half is
-refused rather than silently doing nothing.
+of the API. Rolling back a migration with an empty down section is an
+error.
 
-Two things to know about how the SQL is run:
+How the SQL is run:
 
 - Each half is split on `;` and the statements are executed one at a time.
   A semicolon inside a string literal, a `CREATE TRIGGER` body or a
@@ -197,12 +188,8 @@ async fn describe(db: &DbPool) -> toxi_db::Result<()> {
 `list_tables` excludes `_migrations`, and on SQLite also `sqlite_sequence`.
 `get_table_schema` returns `None` for a table that is not there.
 
-The table name is always bound, never interpolated. On SQLite that means
-the table-valued `pragma_table_info(?)` rather than a `PRAGMA` statement,
-which takes no binds. A name containing spaces or punctuation inspects
-correctly for the same reason.
-
-What you get back differs by backend, because the catalogues do:
+Table names with spaces or punctuation work. What you get back differs by
+backend:
 
 | | SQLite | PostgreSQL and MySQL |
 |---|---|---|
@@ -210,10 +197,9 @@ What you get back differs by backend, because the catalogues do:
 | `primary_key` | set from the pragma | always `false` |
 | `default` | always `None` | always `None` |
 
-Column types are mapped onto `ColumnType` by substring, so they are a
-coarse classification rather than the declared type: anything containing
-`INT` on SQLite is `BigInt`, anything with `CHAR`, `CLOB` or `TEXT` is
-`Text`, and an unrecognised type is `Text`.
+Column types are a coarse mapping onto `ColumnType`, not the declared type:
+anything containing `INT` on SQLite is `BigInt`, anything with `CHAR`,
+`CLOB` or `TEXT` is `Text`, and an unknown type is `Text`.
 
 ## Query cache
 
@@ -239,8 +225,7 @@ async fn cached(cache: &QueryCache) -> Vec<u8> {
 
 Entries carry a TTL and an expired one is not served. Capacity defaults to
 1000 entries, with LRU eviction once it is full. `remove`,
-`invalidate_prefix` and `clear` drop entries. A hit takes one shared read
-lock plus the write that records recency.
+`invalidate_prefix` and `clear` drop entries.
 
 It is per process and in memory. For a cache shared across processes, use
 `toxi-cache`.

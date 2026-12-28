@@ -1,13 +1,10 @@
 # Bring your own ORM
 
-`toxi-db` is two things stacked: a portable SQL layer with connection
-pooling, and a small ORM on top of it. You can take the first without the
-second, or neither, and the framework around it keeps working. This page is
-the contract for that, and every claim on it is covered by a test in
-`tests/bring_your_own.rs`.
+`toxi-db` has two layers: a portable SQL layer with connection pooling, and
+a small ORM on top. You can use the first without the second, or neither,
+and the rest of Toxi keeps working.
 
-There are three levels of opting out. Pick the shallowest one that gets you
-what you want.
+There are three levels. Pick the one that fits.
 
 ## Level 1: keep the pool, write your own SQL
 
@@ -45,9 +42,8 @@ The accessor for the backend you are not connected to returns `None`:
 
 On the concrete pool you write that backend's own SQL, with that backend's
 own placeholders: `$1` on PostgreSQL, `?` on MySQL and SQLite. Nothing is
-translated, which is the point. Vendor features that the portable dialect
-cannot express, arrays, `RETURNING`, window functions, `ON CONFLICT ... DO
-UPDATE`, all work here as themselves.
+translated, so vendor features like arrays, `RETURNING`, window functions
+and `ON CONFLICT ... DO UPDATE` work as usual.
 
 `DbPool` also carries three PostgreSQL-only conveniences, `fetch_all_as`,
 `fetch_optional_as` and `fetch_one_as`. They take a binder closure and run
@@ -83,20 +79,16 @@ Rows written through `toxi-db` are visible to it immediately, and the
 reverse, because it is one pool against one database. The same shape works
 for `SqlxMySqlConnector` and `SqlxSqliteConnector`.
 
-This example is marked `ignore` because `toxi-db` does not depend on SeaORM
-and will not pull it into your build to prove a point. It was compiled and
-run against the PostgreSQL the other examples here were tested on.
+This example is not compiled here because it needs the `sea-orm` crate.
 
 ### The sqlx version has to line up
 
 Your `sqlx` and toxi-db's must resolve to one semver-compatible version,
 currently `0.8`. Cargo unifies them automatically when they do. When they do
-not, you get two unrelated copies of sqlx in the graph, two unrelated
-`PgPool` types, and an error about expected `sqlx::Pool<Postgres>` found
-`sqlx::Pool<Postgres>` that is not as unhelpful as it looks: it is telling
-you there are two of them.
+not, you get two copies of sqlx and an error like "expected
+`sqlx::Pool<Postgres>`, found `sqlx::Pool<Postgres>`".
 
-Two ways out:
+Two ways to line them up:
 
 ```toml
 # Depend on sqlx yourself, semver-compatible with toxi-db's.
@@ -110,20 +102,17 @@ use toxi_db::sqlx;
 ```
 
 `toxi_db::sqlx` is the exact sqlx the crate builds against, so it always
-lines up. The cost is that you inherit toxi-db's feature selection:
+lines up. It comes with toxi-db's feature selection:
 `postgres`, `mysql`, `sqlite`, `any`, `derive`, `chrono`, `uuid`, `json`,
 `runtime-tokio` and `tls-rustls-ring-native-roots`. In particular
 `sqlx::query!`, `sqlx::query_as!` and `sqlx::migrate!` are not in it unless
-you turn on toxi-db's `sqlx-full` feature, because `sqlx/macros` and
-`sqlx/migrate` are the most expensive part of sqlx to compile and the
-framework does not use them:
+you turn on toxi-db's `sqlx-full` feature:
 
 ```toml
 toxi-db = { version = "4", features = ["sqlx-full"] }
 ```
 
-Declaring sqlx yourself with the features you want is the other way, and
-cargo's feature unification means both of you get the union.
+Or declare sqlx yourself with the features you want; cargo merges them.
 
 ## Level 3: no toxi-db at all
 
@@ -137,20 +126,16 @@ toxi = { version = "4", default-features = false, features = ["auth"] }
 diesel = { version = "2", features = ["postgres"] }
 ```
 
-`default-features = false` is what actually drops the crates;
-the facade's `database` feature is what pulls in `toxi-db` and
-`toxi-macros`. Without it there is no `Model`, no `DbPool`, and no sqlx
-coming from Toxi. `toxi-auth` notices too: its own `database` feature is
-what compiles the parts that read a database, and the facade only turns
-that on when `database` is on.
+The facade's `database` feature pulls in `toxi-db`. Without it there is no
+`Model`, no `DbPool`, and no sqlx from Toxi. The database-backed parts of
+`toxi-auth` are also left out.
 
 Nothing in the HTTP layer requires a database. Hold your own connection
 pool in application state and extract it the way you would anything else.
 
 ## Mixing, and where the seams are
 
-These are the three things worth knowing before you run both halves in one
-process. Each is a test, not a caution.
+Three things to know before you use both in one process.
 
 ### A toxi-db transaction does not cover the concrete pool
 
@@ -194,7 +179,7 @@ async fn my_own_transaction(db: &DbPool) -> Result<(), sqlx::Error> {
 
 An in-memory SQLite database belongs to the pool that opened it. A `DbPool`
 holds two pools, so `sqlite_pool()` on a `sqlite::memory:` URL opens on an
-empty database and will not see your tables. Point a SQLite escape hatch at
+empty database and will not see your tables. For SQLite, use
 a file:
 
 ```rust
@@ -216,19 +201,14 @@ and the concrete one, so a `max_connections` of 10 means 10 connections, not
 20. The single exception is a `max_connections` of 1, where each pool gets
 one, because a pool of zero cannot connect.
 
-If you are running your own queries over the concrete pool at volume, that
-half of the budget is what you are working with. Raise
-`max_connections` accordingly rather than assuming the escape hatch has a
-pool to itself.
+If you run a lot of your own queries on the backend pool, raise
+`max_connections` to suit.
 
 ## Implementing `Database` yourself
 
-`Database` is a public trait and you can implement it for your own type, so
-code written against `&impl Database` works with something that is not a
-`DbPool`. One method constrains you: `begin_transaction` returns
-`toxi_db::DbTransaction`, whose fields are crate-private and which has no
-public constructor, so an outside implementation has to answer it with an
-error.
+`Database` is a public trait, so code written against `&impl Database` can
+run on your own type. `DbTransaction` has no public constructor, so your
+`begin_transaction` has to return an error.
 
 ```rust
 use sqlx::any::AnyRow;
@@ -330,16 +310,3 @@ async fn both(db: &DbPool) -> Result<(), Box<dyn std::error::Error>> {
     Ok(())
 }
 ```
-
-## Running the tests behind this page
-
-SQLite runs on its own. The other two need a server:
-
-```text
-TOXI_TEST_PG_URL=postgres://user:pw@localhost:5432/db \
-TOXI_TEST_MYSQL_URL=mysql://user:pw@localhost:3306/db \
-  cargo test --test bring_your_own
-```
-
-The PostgreSQL and MySQL cases print a skip line and pass when the variable
-is not set.

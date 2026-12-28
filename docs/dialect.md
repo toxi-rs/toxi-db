@@ -1,33 +1,24 @@
-# The dialect layer
+# Portable SQL
 
-`toxi-db` takes one source dialect, SQLite-flavoured SQL with `?`
-placeholders, and rewrites each statement for the backend the pool is
-connected to. SQLite is the source, so translating for SQLite is a borrow
-and, for everything but one case, a no-op.
+Write SQLite-style SQL with `?` placeholders. `toxi-db` rewrites each
+statement for the backend the pool is connected to, so the same queries,
+seeds and migrations run on SQLite, PostgreSQL and MySQL. On SQLite almost
+nothing changes.
 
-sqlx's `Any` driver passes SQL straight through to the backend without
-touching it. `?` placeholders and `DATETIME` columns would reach PostgreSQL
-verbatim and fail there, which is what this layer exists to prevent.
+## Which methods translate
 
-## Where the translation happens
-
-It happens when the statement meets the backend, not when you write it.
-That matters for which API you use.
+The rewrite happens when the statement runs, so use the methods that take
+toxi-db's `query()` or a plain `&str`.
 
 | Use | Not |
 |---|---|
 | `query("... ?")` + `execute_sql` / `fetch_all_sql` / `fetch_one_sql` | `sqlx::query("... ?")` + `execute_query` / `fetch_all` / `fetch_one` |
 | `Database::execute` / `query` / `query_one` with a `&str` | |
 
-`sqlx::query()` bakes the SQL string into the query object, so by the time
-`execute_query` sees it there is nothing left to rewrite. Those three
-methods are `#[deprecated]` and say so.
+A statement built with `sqlx::query()` is sent as written, so the methods
+that take one are deprecated.
 
-`query()` holds the text and the binds apart until `into_parts` runs them
-through `dialect::translate` at execution time. `Database::execute`,
-`query` and `query_one` take a `&str` and translate it on the way in.
-
-You can also call it yourself:
+You can also call the translator yourself:
 
 ```rust
 use toxi_db::{dialect, DatabaseType};
@@ -178,8 +169,8 @@ borrowed.
 
 ## What is not translated
 
-The layer rewrites tokens. It does not parse, plan or restructure a
-statement, so anything that differs by more than a word is yours to handle.
+The translator rewrites words. It does not restructure a statement, so
+anything that differs by more than a word is yours to handle.
 
 **DDL for an auto-numbered primary key.** The three backends disagree on the
 column type, not just the keyword, so there is no single spelling to
@@ -202,21 +193,6 @@ full-text search, arrays, returning clauses.** Vendor features reach the
 backend as written, which is usually what you want. Run them on the
 concrete pool: see [bring-your-own-orm.md](bring-your-own-orm.md).
 
-**Non-ASCII text outside a literal.** Bytes inside literals, quoted
-identifiers and comments are copied through untouched. An unquoted
-identifier spelled with non-ASCII characters is not copied through a
-rewritten statement intact, so quote it.
-
-## Cost
-
-`translate` returns a `Cow`. A statement that needs no change comes back
-borrowed and allocates nothing, which is every statement on SQLite that has
-no `CAST(... AS TIMESTAMP)` in it, and any statement on the other two that
-happens to contain no placeholder or mapped word.
-
-```rust
-use std::borrow::Cow;
-use toxi_db::{dialect, DatabaseType};
-
-assert!(matches!(dialect::translate("SELECT 1", DatabaseType::Postgres), Cow::Borrowed(_)));
-```
+**Non-ASCII identifiers.** Text inside literals, quoted identifiers and
+comments is kept as is. Quote any identifier that uses non-ASCII
+characters.

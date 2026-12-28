@@ -35,8 +35,8 @@ what the `Model` trait gives you once it is derived.
   `#[model(primary_key = "...")]` naming another field.
 - A table name: `#[model(table = "...")]` or
   `#[model(table_name = "...")]`, the same thing under two spellings. With
-  neither, the table is the struct name lowercased with an `s` on the end,
-  so `User` becomes `users` and `Status` becomes `statuss`. Name it.
+  neither, the table is the struct name lowercased with an `s` added, so
+  `User` becomes `users`. Naming it explicitly is clearer.
 - Named fields. Tuple structs, unit structs and enums are refused.
 
 ## Reading
@@ -150,10 +150,10 @@ struct User {
 }
 ```
 
-`save` runs `validate` first and turns a failure into
-`sqlx::Error::Protocol`, which is awkward to match on. `save_checked` does
-the same work and gives you `OrmError::Validation(String)` instead. Prefer
-it when the message is going back to a user.
+`save` runs `validate` first and reports a failure as
+`sqlx::Error::Protocol`. `save_checked` does the same and returns
+`OrmError::Validation(String)`, which is easier to match on when the
+message goes back to a user.
 
 ```rust
 # extern crate toxi_db as toxi;
@@ -189,15 +189,10 @@ async fn checked(db: &DbPool, user: &mut User) -> Result<(), String> {
 `before_save` fires once, not twice. `force_delete` and `restore` call no
 hooks. A hook returning `Err` aborts: the statement does not run.
 
-The hooks are trait methods, and `#[derive(Model)]` writes the whole `Model`
-impl for your type. Rust allows one impl of a trait per type, so a derived
-model takes the default hook bodies and there is nowhere to put your own: a
-second `impl Model for User` block is a conflicting-implementation error.
-Overriding a hook means writing the `Model` impl by hand, with the table
-name, columns and statements that the derive would otherwise have written.
-
-For the common cases, do the work around the call instead. It reads better
-than a hook anyway:
+`#[derive(Model)]` writes the whole `Model` impl, so a derived model uses
+the default hooks. To override one, write the `Model` impl by hand. For
+most cases it is simpler to do the work in your own method around the
+call:
 
 ```rust
 extern crate toxi_db as toxi;
@@ -263,8 +258,8 @@ async fn lifecycle(db: &DbPool, user: &mut User) -> Result<(), Box<dyn std::erro
 
 Without a `deleted_at` field, `delete` is a hard delete and `restore`
 returns an error saying the model does not support soft deletes. The trait's
-default `restore` is an error for the same reason: it cannot read the key,
-so a hand-written `Model` impl that wants `restore` has to write it.
+default `restore` is also an error, so a hand-written `Model` impl that
+wants `restore` has to provide it.
 
 ## Timestamps
 
@@ -326,11 +321,10 @@ async fn walk(db: &toxi_db::DbPool, a: &Author, b: &Book) -> toxi_db::OrmResult<
 fn main() {}
 ```
 
-Each model goes in its own module because the derive emits a module named
-`columns` next to the struct, and two of those in one module collide.
+Put each model in its own module: the derive creates a `columns` module
+next to the struct, and two in one module collide.
 
-Every relation method answers `OrmResult`, lazy and eager alike, so a caller
-using both in one function has one error type and one `?`.
+Every relation method returns `OrmResult`.
 
 `eager_load_<name>` takes a slice of the parents you already loaded and
 issues a single `IN` query. `has_many` and `belongs_to` return the rows
@@ -374,11 +368,7 @@ from the same scope, not `User::columns::EMAIL`.
 `ColumnType::Text`, and only a field literally named `id` is marked as the
 primary key.
 
-`TableSchema::to_create_sql(db_type)` renders it as a `CREATE TABLE`. It is
-a drafting aid, what the CLI diffs against a live database to start a
-migration from, and not the way to create tables in an application. Read
-what it gives you before you run it: for a `BigInt` primary key on SQLite
-it writes `BIGINT PRIMARY KEY AUTOINCREMENT`, and SQLite answers
-`AUTOINCREMENT is only allowed on an INTEGER PRIMARY KEY`. Identity
-columns are the one piece of DDL the dialect layer does not carry across
-the three backends. Write the migration.
+`TableSchema::to_create_sql(db_type)` renders it as a `CREATE TABLE`. Treat
+it as a starting draft for a migration and review it before running it:
+primary key DDL in particular differs per backend (on SQLite, use
+`INTEGER PRIMARY KEY`).
