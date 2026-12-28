@@ -8,12 +8,13 @@ which remains the full documentation hub.
 
 ### Changed
 
-- **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`. A bad identifier is `OrmError::InvalidIdentifier { kind, value }`; an empty select list is `OrmError::Validation`.
+- **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`. A bad identifier is `OrmError::InvalidIdentifier { kind, value }`; an empty select list is `OrmError::Validation`. Add `?` after `.build()`.
 - **Breaking:** the default `Model::restore` returns an error. The derive still provides a working one for models with `deleted_at`.
 - **Breaking:** sqlx is built without `macros` and `migrate`. Turn on `sqlx-full` for `sqlx::query!`, `query_as!` and `migrate!` through `toxi_db::sqlx`.
-- `max_connections` is the total for a `DbPool`, shared by its two internal pools.
+- `max_connections` is the total for a `DbPool`, shared by its two internal pools. 3.x opened twice the configured number; if you relied on that, double the setting.
 - `filter_in(col, [])` matches nothing on every backend.
 - `Pagination::from_page` caps `per_page` at 1000 and errors when the offset would overflow.
+- The minimum supported Rust version is now 1.89.
 
 ### Added
 
@@ -25,6 +26,7 @@ which remains the full documentation hub.
 - `HasOne` eager loading returns the matched child for each parent.
 - An invalid column inside `or()` fails the query instead of being skipped.
 - Backtick identifiers are requoted safely for PostgreSQL.
+- The schema inspector works on MySQL; it sent PostgreSQL syntax before.
 
 ### Security
 

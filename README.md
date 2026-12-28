@@ -69,7 +69,7 @@ async fn admins(db: &DbPool) -> toxi_db::Result<usize> {
 
 Use `query()` with `execute_sql`, `fetch_all_sql` and `fetch_one_sql`.
 Statements built with `sqlx::query()` are not translated. See
-[docs/dialect.md](docs/dialect.md) for what gets rewritten.
+[docs/dialect.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/dialect.md) for what gets rewritten.
 
 ## Filter, sort and paginate
 
@@ -160,7 +160,7 @@ async fn by_hand(db: &DbPool) -> Result<Vec<Widget>, sqlx::Error> {
 ```
 
 Your sqlx must be a 0.8 release so both sides share one sqlx. See
-[docs/bring-your-own-orm.md](docs/bring-your-own-orm.md).
+[docs/bring-your-own-orm.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/bring-your-own-orm.md).
 
 ## Good to know
 
@@ -179,11 +179,11 @@ Your sqlx must be a 0.8 release so both sides share one sqlx. See
 
 | Page | Covers |
 | --- | --- |
-| [docs/models.md](docs/models.md) | defining models, CRUD, validation, soft deletes, relations |
-| [docs/queries.md](docs/queries.md) | filters, OR groups, `QueryBuilder`, pagination |
-| [docs/dialect.md](docs/dialect.md) | what is rewritten for each backend |
-| [docs/operations.md](docs/operations.md) | pools, transactions, savepoints, migrations, inspection, cache |
-| [docs/bring-your-own-orm.md](docs/bring-your-own-orm.md) | raw sqlx, SeaORM, or no ORM at all |
+| [docs/models.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/models.md) | defining models, CRUD, validation, soft deletes, relations |
+| [docs/queries.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/queries.md) | filters, OR groups, `QueryBuilder`, pagination |
+| [docs/dialect.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/dialect.md) | what is rewritten for each backend |
+| [docs/operations.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/operations.md) | pools, transactions, savepoints, migrations, inspection, cache |
+| [docs/bring-your-own-orm.md](https://github.com/toxi-rs/toxi-db/blob/main/docs/bring-your-own-orm.md) | raw sqlx, SeaORM, or no ORM at all |
 
 [Docs](https://rust-toxi.dev/docs/toxi-db) ·
 [Repo](https://github.com/toxi-rs/toxi-db) ·

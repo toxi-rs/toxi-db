@@ -2,6 +2,7 @@
 name = "toxi-db"
 version = "4.0.0"
 edition = "2021"
+rust-version = "1.89"
 authors = ["Meshack Bahati Ouma <bahatikylemeshack@gmail.com>"]
 description = "Database access for Toxi: hand-written SQL that runs unchanged on SQLite, PostgreSQL and MySQL, with migrations and a Model derive for everyday CRUD."
 license = "MIT OR Apache-2.0"
@@ -10,6 +11,17 @@ homepage = "https://rust-toxi.dev"
 documentation = "https://rust-toxi.dev/docs/toxi-db"
 keywords = ["database", "orm", "migrations", "postgres", "mysql"]
 categories = ["database", "web-programming"]
+readme = "README.md"
+include = [
+    "/src",
+    "/docs",
+    "/examples",
+    "/tests",
+    "/README.md",
+    "/CHANGELOG.md",
+    "/LICENSE-MIT",
+    "/LICENSE-APACHE",
+]
 
 [dependencies]
 async-trait = "0.1"
@@ -44,3 +56,7 @@ default = []
 # sqlx::query! and friends, and sqlx::migrate!. Compile-time SQL checking
 # is the heaviest part of sqlx to build.
 sqlx-full = ["sqlx/macros", "sqlx/migrate"]
+
+[package.metadata.docs.rs]
+all-features = true
+targets = ["x86_64-unknown-linux-gnu"]
