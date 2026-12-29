@@ -49,6 +49,10 @@ tokio = { version = "1.42.0", features = ["full"] }
 
 [dev-dependencies]
 tempfile = "3.13"
+# The bring-your-own page hands toxi-db's pool to SeaORM and shows Diesel
+# beside it; both examples are compiled. 1.1 and 2.4 share sqlx 0.8's SQLite.
+sea-orm = { version = "1.1", default-features = false, features = ["sqlx-postgres", "sqlx-sqlite", "runtime-tokio-rustls"] }
+diesel = { version = "2.4", features = ["sqlite", "r2d2"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]

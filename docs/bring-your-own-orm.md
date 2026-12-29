@@ -57,7 +57,7 @@ Anything that is built on an `sqlx` pool can be handed the one `toxi-db`
 already opened. SeaORM, for example, adopts a pool rather than opening its
 own:
 
-```rust,ignore
+```rust,no_run
 use sea_orm::{ConnectionTrait, DatabaseBackend, SqlxPostgresConnector, Statement};
 use toxi_db::DbPool;
 
@@ -79,7 +79,8 @@ Rows written through `toxi-db` are visible to it immediately, and the
 reverse, because it is one pool against one database. The same shape works
 for `SqlxMySqlConnector` and `SqlxSqliteConnector`.
 
-This example is not compiled here because it needs the `sea-orm` crate.
+SeaORM 1.1 is built on sqlx 0.8, which is what makes this work. SeaORM 2
+moves to sqlx 0.9 and cannot share the pool.
 
 ### The sqlx version has to line up
 
@@ -127,11 +128,55 @@ diesel = { version = "2", features = ["postgres"] }
 ```
 
 The facade's `database` feature pulls in `toxi-db`. Without it there is no
-`Model`, no `DbPool`, and no sqlx from Toxi. The database-backed parts of
-`toxi-auth` are also left out.
+`Model`, no `DbPool`, and no sqlx from Toxi. toxi-auth's role guards and
+API key middleware still work: they read through its `RoleStore` and
+`ApiKeyStore` traits, which you implement over your own tables.
 
 Nothing in the HTTP layer requires a database. Hold your own connection
 pool in application state and extract it the way you would anything else.
+With Diesel, that is an r2d2 pool, and queries go to the blocking pool:
+
+```rust,no_run
+use diesel::prelude::*;
+use diesel::r2d2::{ConnectionManager, Pool};
+
+diesel::table! {
+    widgets (id) {
+        id -> BigInt,
+        name -> Text,
+    }
+}
+
+type DieselPool = Pool<ConnectionManager<SqliteConnection>>;
+
+async fn count(pool: DieselPool) -> Result<i64, Box<dyn std::error::Error + Send + Sync>> {
+    let n = tokio::task::spawn_blocking(move || -> Result<i64, Box<dyn std::error::Error + Send + Sync>> {
+        let mut conn = pool.get()?;
+        Ok(widgets::table.count().get_result(&mut conn)?)
+    })
+    .await??;
+    Ok(n)
+}
+```
+
+The facade's guide, `docs/guides/bring-your-own.md` in the toxi crate,
+has the whole picture for Diesel, diesel-async, SeaORM and sqlx:
+extractors, error mapping, transactions and sign-in.
+
+### Migrations without toxi-db
+
+`toxi migrate` runs your ORM's own tool. Set it in `toxi.toml`, or leave it
+out and the CLI reads it from `Cargo.toml`:
+
+```toml
+[migrations]
+tool = "diesel"   # "sea-orm", "sqlx", "refinery", or "toxi-db", the default
+```
+
+`run`, `revert`, `status` and `toxi generate migration` then go to
+`diesel migration`, SeaORM's migration crate, `sqlx migrate` or
+`refinery`, with `DATABASE_URL` set from `[database] url`. See the CLI's
+`docs/bring-your-own-orm.md`.
 
 ## Mixing, and where the seams are
 

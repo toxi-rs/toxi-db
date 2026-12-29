@@ -18,6 +18,7 @@ which remains the full documentation hub.
 
 ### Added
 
+- The bring-your-own page's SeaORM and Diesel examples are compiled, and it covers migrations without toxi-db.
 - `DbPool::connect_lazy` and `connect_lazy_with_options`: a pool that opens no connection until the first query, so a function that starts per request does not wait for the database before answering a page that never uses it.
 - `PoolOptions::test_before_acquire`, on by default. Turning it off saves a round trip to the database on every query.
 - `sqlx-full` feature.
