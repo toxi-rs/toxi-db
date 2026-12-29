@@ -97,7 +97,7 @@ impl DbPool {
     /// `max_connections` is the total this pool will ever open against the
     /// server, not a per-pool figure. A `DbPool` holds two sqlx pools, the
     /// generic one the query builder runs on and a concrete one behind
-    /// [`pg_pool`](Self::pg_pool) and friends for `query_as` with
+    /// `pg_pool` and friends for `query_as` with
     /// `FromRow`, and the budget is split between them. The one exception
     /// is a `max_connections` of 1, where each gets one, because a pool of
     /// zero cannot connect.
