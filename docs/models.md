@@ -115,8 +115,9 @@ which it fills in itself. It does not read the generated key back, so a
 model inserted with `id: 0` still holds `id: 0` afterwards. If you need it,
 read the row back, or use `RETURNING` on the concrete pool.
 
-`update` and `delete` key on `id`. A model whose primary key is not named
-`id` can still be read and created, but these two will not find it.
+`update`, `delete`, `force_delete` and `restore` key on the primary key:
+`id`, or the field or fields named with `#[model(primary_key = ...)]`. A
+join table with a composite key and no `id` works with all four.
 
 `save` picks between `create` and `update` by asking `is_persisted()`,
 which the derive generates from the key type:
@@ -328,9 +329,8 @@ Every relation method returns `OrmResult`.
 
 `eager_load_<name>` takes a slice of the parents you already loaded and
 issues a single `IN` query. `has_many` and `belongs_to` return the rows
-keyed by parent id. For a `has_one` relation, the loading accessor is the
-lazy one, `b.profile(db)`; its eager counterpart returns a map whose entry
-for every parent is `None`.
+keyed by parent id. `has_one` returns a map with one entry per parent: the
+matching row, or `None` when that parent has none.
 
 Relation accessors key on `i64` ids throughout, so a model with a `Uuid` or
 `String` key cannot use them.
@@ -365,8 +365,8 @@ from the same scope, not `User::columns::EMAIL`.
 `Model::schema()` returns a `TableSchema` describing the struct: one
 `ColumnSchema` per field, with the Rust type mapped to a `ColumnType`, and
 `nullable` set for an `Option`. A type the mapping does not know becomes
-`ColumnType::Text`, and only a field literally named `id` is marked as the
-primary key.
+`ColumnType::Text`, and the primary key fields (`id`, or the ones named
+with `primary_key`) are marked as the key.
 
 `TableSchema::to_create_sql(db_type)` renders it as a `CREATE TABLE`. Treat
 it as a starting draft for a migration and review it before running it:
