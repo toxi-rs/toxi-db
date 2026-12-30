@@ -18,6 +18,8 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-18
 
+Portable SQL on SQLite, PostgreSQL and MySQL with a lighter sqlx build by default, and a pool you can hand to any ORM built on sqlx.
+
 ### Changed
 
 - **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`. A bad identifier is `OrmError::InvalidIdentifier { kind, value }`; an empty select list is `OrmError::Validation`. Add `?` after `.build()`.
