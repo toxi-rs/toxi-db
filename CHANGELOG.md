@@ -8,6 +8,7 @@ which remains the full documentation hub.
 
 ### Fixed
 
+- `TableSchema::to_create_sql`, and so `toxi make-migrations`, writes an integer primary key on SQLite as `INTEGER PRIMARY KEY AUTOINCREMENT`, the only spelling SQLite accepts with `AUTOINCREMENT`.
 - Migrations split into statements by reading the SQL, so a `;` inside a string, a comment, a PostgreSQL `$$` function body or a trigger's `BEGIN ... END` body no longer cuts the statement short.
 
 ### Added
