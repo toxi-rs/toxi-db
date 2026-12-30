@@ -13,6 +13,7 @@ which remains the full documentation hub.
 ### Added
 
 - `split_statements`, the splitter migrations use, for running a SQL file yourself.
+- `toxi_db::FromRow`, a derive for models that needs no sqlx dependency in your crate: `#[derive(Model, FromRow)]` with `use toxi_db::{FromRow, Model}`. Needs toxi-macros 4.0.1.
 
 ## 4.0.0 - 2026-12-18
 

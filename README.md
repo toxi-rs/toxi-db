@@ -9,7 +9,6 @@ a query builder, relations and SQL file migrations. Built on sqlx.
 ```toml
 [dependencies]
 toxi-db = "4"
-sqlx = { version = "0.8", default-features = false, features = ["derive"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 ```
 
@@ -20,8 +19,7 @@ Through the `toxi` facade it is the `database` feature, on by default.
 ```rust,no_run
 extern crate toxi_db as toxi;
 
-use sqlx::FromRow;
-use toxi_db::{Database, DbPool, Model};
+use toxi_db::{FromRow, Database, DbPool, Model};
 
 #[derive(Model, FromRow)]
 #[model(table = "users")]
@@ -47,8 +45,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
 ```
 
 The `extern crate toxi_db as toxi;` line is only needed when you use toxi-db
-without the facade. `FromRow` comes from sqlx, so sqlx is a direct
-dependency either way.
+without the facade. `toxi_db::FromRow` reads rows through toxi-db's
+own sqlx, so you do not add sqlx yourself. sqlx's `FromRow` derive works
+too if you do.
 
 ## Run portable SQL
 
@@ -75,8 +74,7 @@ Statements built with `sqlx::query()` are not translated. See
 
 ```rust
 extern crate toxi_db as toxi;
-use sqlx::FromRow;
-use toxi_db::{DbPool, Model, Pagination, SortDirection};
+use toxi_db::{FromRow, DbPool, Model, Pagination, SortDirection};
 
 #[derive(Model, FromRow)]
 #[model(table = "users")]

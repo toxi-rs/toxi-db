@@ -42,8 +42,7 @@
 //! ```rust
 //! extern crate toxi_db as toxi;
 //!
-//! use sqlx::FromRow;
-//! use toxi_db::{Database, DbPool, Model, SortDirection};
+//! use toxi_db::{Database, DbPool, FromRow, Model, SortDirection};
 //!
 //! #[derive(Model, FromRow)]
 //! #[model(table = "users")]
@@ -71,8 +70,9 @@
 //! ```
 //!
 //! When you use toxi-db without the `toxi` facade, add
-//! `extern crate toxi_db as toxi;` once per crate. `FromRow` is sqlx's
-//! derive, so sqlx is a direct dependency either way.
+//! `extern crate toxi_db as toxi;` once per crate. `toxi_db::FromRow`
+//! reaches sqlx through toxi-db, so sqlx need not be in your `Cargo.toml`.
+//! sqlx's own `FromRow` derive works too if you add sqlx yourself.
 //!
 //! ## Features
 //!
@@ -152,6 +152,8 @@ pub use chrono;
 pub use once_cell;
 /// Re-export of the `toxi_macros::Model` derive macro
 pub use toxi_macros::Model;
+/// `#[derive(FromRow)]` that needs no sqlx dependency in your crate.
+pub use toxi_macros::FromRow;
 /// Re-export of the `regex` crate for pattern matching
 pub use regex;
 
