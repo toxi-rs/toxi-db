@@ -175,11 +175,14 @@ error.
 
 How the SQL is run:
 
-- Each half is split on `;` and the statements are executed one at a time.
-  A semicolon inside a string literal, a `CREATE TRIGGER` body or a
-  dollar-quoted PostgreSQL function body will be split in the middle. Keep
-  those out of migration files, or put one such statement in a file of its
-  own with no trailing semicolon.
+- Each half is split into statements, which run one at a time. A `;`
+  inside a string, a quoted name, a comment, a dollar-quoted PostgreSQL
+  body (`$$ ... $$`) or the `BEGIN ... END` body of a `CREATE TRIGGER`,
+  `PROCEDURE` or `FUNCTION` stays part of its statement, so triggers and
+  functions can go in a migration like anything else. MySQL's client-only
+  `DELIMITER` command is not understood and not needed.
+  [`split_statements`](crate::split_statements) is the same splitter, if
+  you want to run a file yourself.
 - Each statement goes through `Database::execute`, so it is translated for
   the backend. That is what lets one file run on all three, with the
   exception noted in [dialect.md](dialect.md): DDL for an auto-numbered

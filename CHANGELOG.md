@@ -4,6 +4,16 @@ Per-crate history extracted from the monolith changelog
 ([toxi-rs/toxi-db](https://github.com/toxi-rs/toxi-db/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
+## Unreleased
+
+### Fixed
+
+- Migrations split into statements by reading the SQL, so a `;` inside a string, a comment, a PostgreSQL `$$` function body or a trigger's `BEGIN ... END` body no longer cuts the statement short.
+
+### Added
+
+- `split_statements`, the splitter migrations use, for running a SQL file yourself.
+
 ## 4.0.0 - 2026-12-18
 
 ### Changed

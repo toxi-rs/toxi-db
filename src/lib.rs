@@ -99,7 +99,7 @@ pub mod db {
 
 /// Database migration system
 pub mod migrations;
-pub use migrations::{Migration, MigrationManager};
+pub use migrations::{split_statements, Migration, MigrationManager};
 
 /// Database relation types (HasMany, HasOne, BelongsTo)
 pub mod relations;

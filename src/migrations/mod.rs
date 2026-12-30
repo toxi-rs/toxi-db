@@ -6,6 +6,17 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
+mod split;
+pub use split::split_statements;
+
+/// Run each statement of one migration file in order.
+async fn run_statements(db: &impl crate::Database, sql: &str) -> crate::Result<()> {
+    for stmt in split_statements(sql, db.db_type()) {
+        db.execute(stmt).await?;
+    }
+    Ok(())
+}
+
 /// A specialized `Result` type wrapping [`MigrationError`]
 pub type MigrationResult<T> = std::result::Result<T, MigrationError>;
 
@@ -309,13 +320,7 @@ impl MigrationManager {
             // Execute up SQL
             if !migration.up_sql.is_empty() {
                 // Split into individual statements
-                for stmt in migration.up_sql.split(';') {
-                    let stmt = stmt.trim();
-                    if stmt.is_empty() {
-                        continue;
-                    }
-                    db.execute(stmt).await?;
-                }
+                run_statements(db, &migration.up_sql).await?;
             }
 
             // Mark as applied
@@ -381,13 +386,7 @@ impl MigrationManager {
             }
 
             // Execute down SQL
-            for stmt in migration.down_sql.split(';') {
-                let stmt = stmt.trim();
-                if stmt.is_empty() {
-                    continue;
-                }
-                db.execute(stmt).await?;
-            }
+            run_statements(db, &migration.down_sql).await?;
 
             // Remove from tracking
             self.mark_migration_reverted(db, &migration.version).await?;
@@ -418,13 +417,7 @@ impl MigrationManager {
 
         // Execute up SQL
         if !migration.up_sql.is_empty() {
-            for stmt in migration.up_sql.split(';') {
-                let stmt = stmt.trim();
-                if stmt.is_empty() {
-                    continue;
-                }
-                db.execute(stmt).await?;
-            }
+            run_statements(db, &migration.up_sql).await?;
         }
 
         // Mark as applied
@@ -454,13 +447,7 @@ impl MigrationManager {
         }
 
         // Execute down SQL
-        for stmt in migration.down_sql.split(';') {
-            let stmt = stmt.trim();
-            if stmt.is_empty() {
-                continue;
-            }
-            db.execute(stmt).await?;
-        }
+        run_statements(db, &migration.down_sql).await?;
 
         // Remove from tracking
         self.mark_migration_reverted(db, &migration.version).await?;
