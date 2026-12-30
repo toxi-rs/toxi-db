@@ -9,7 +9,7 @@ which remains the full documentation hub.
 ### Fixed
 
 - `TableSchema::to_create_sql`, and so `toxi make-migrations`, writes an integer primary key on SQLite as `INTEGER PRIMARY KEY AUTOINCREMENT`, the only spelling SQLite accepts with `AUTOINCREMENT`.
-- Migrations split into statements by reading the SQL, so a `;` inside a string, a comment, a PostgreSQL `$$` function body or a trigger's `BEGIN ... END` body no longer cuts the statement short.
+- Migrations split into statements by reading the SQL, so a `;` inside a string, a comment, a PostgreSQL `$$` function body or a trigger's `BEGIN ... END` body stays inside its statement.
 
 ### Added
 
@@ -25,7 +25,7 @@ Portable SQL on SQLite, PostgreSQL and MySQL with a lighter sqlx build by defaul
 - **Breaking:** `QueryBuilder::build()` returns `Result<String, OrmError>`. A bad identifier is `OrmError::InvalidIdentifier { kind, value }`; an empty select list is `OrmError::Validation`. Add `?` after `.build()`.
 - **Breaking:** the default `Model::restore` returns an error. The derive still provides a working one for models with `deleted_at`.
 - **Breaking:** sqlx is built without `macros` and `migrate`. Turn on `sqlx-full` for `sqlx::query!`, `query_as!` and `migrate!` through `toxi_db::sqlx`.
-- `max_connections` is the total for a `DbPool`, shared by its two internal pools. 3.x opened twice the configured number; if you relied on that, double the setting.
+- `max_connections` is the total for a `DbPool`, shared by its two internal pools. Raise the setting if you need more connections.
 - `filter_in(col, [])` matches nothing on every backend.
 - `Pagination::from_page` caps `per_page` at 1000 and errors when the offset would overflow.
 - The minimum supported Rust version is now 1.89.
@@ -43,7 +43,7 @@ Portable SQL on SQLite, PostgreSQL and MySQL with a lighter sqlx build by defaul
 - `HasOne` eager loading returns the matched child for each parent.
 - An invalid column inside `or()` fails the query instead of being skipped.
 - Backtick identifiers are requoted safely for PostgreSQL.
-- The schema inspector works on MySQL; it sent PostgreSQL syntax before.
+- The schema inspector speaks MySQL syntax on MySQL.
 
 ### Security
 
