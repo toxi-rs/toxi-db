@@ -13,6 +13,17 @@ pub enum DatabaseType {
     Sqlite,
 }
 
+impl DatabaseType {
+    /// The cargo feature that builds this backend's driver.
+    pub(crate) fn feature_name(&self) -> &'static str {
+        match self {
+            DatabaseType::Postgres => "postgres",
+            DatabaseType::MySql => "mysql",
+            DatabaseType::Sqlite => "sqlite",
+        }
+    }
+}
+
 /// Common database trait
 #[async_trait]
 pub trait Database: Send + Sync + Debug {

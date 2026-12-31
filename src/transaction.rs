@@ -4,16 +4,16 @@ use crate::inspector::GenericInspector;
 use crate::util::is_valid_identifier;
 use crate::{dialect, Database, DatabaseType, DbInspector, Result, SqlQuery};
 use async_trait::async_trait;
+use crate::engine::{Engine, Stmt, Target, Tx};
 use sqlx::any::AnyRow;
-use sqlx::{AnyPool, Transaction};
 use std::sync::Arc;
 use tokio::sync::Mutex;
 
 /// Database transaction
 #[derive(Clone, Debug)]
 pub struct DbTransaction {
-    pub(crate) tx: Arc<Mutex<Option<Transaction<'static, sqlx::Any>>>>,
-    pub(crate) pool: AnyPool,
+    pub(crate) tx: Arc<Mutex<Option<Tx>>>,
+    pub(crate) engine: Engine,
     pub(crate) db_type: DatabaseType,
 }
 
@@ -22,11 +22,9 @@ impl DbTransaction {
     pub async fn execute(&self, query: &str) -> Result<u64> {
         let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let result = sqlx::query(&sql).execute(&mut **tx).await?;
-            Ok(result.rows_affected())
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).execute(Stmt::plain(sql)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -34,11 +32,9 @@ impl DbTransaction {
     pub async fn query(&self, query: &str) -> Result<Vec<AnyRow>> {
         let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let rows = sqlx::query(&sql).fetch_all(&mut **tx).await?;
-            Ok(rows)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_all(Stmt::plain(sql)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -46,11 +42,9 @@ impl DbTransaction {
     pub async fn query_one(&self, query: &str) -> Result<Option<AnyRow>> {
         let sql = dialect::translate(query, self.db_type);
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let row = sqlx::query(&sql).fetch_optional(&mut **tx).await?;
-            Ok(row)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_optional(Stmt::plain(sql)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -59,11 +53,9 @@ impl DbTransaction {
     pub async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
         let (sql, args) = query.into_parts(self.db_type)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let result = sqlx::query_with(&sql, args).execute(&mut **tx).await?;
-            Ok(result.rows_affected())
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).execute(Stmt::with(sql, args)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -71,11 +63,9 @@ impl DbTransaction {
     pub async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
         let (sql, args) = query.into_parts(self.db_type)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let rows = sqlx::query_with(&sql, args).fetch_all(&mut **tx).await?;
-            Ok(rows)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_all(Stmt::with(sql, args)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -83,13 +73,9 @@ impl DbTransaction {
     pub async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
         let (sql, args) = query.into_parts(self.db_type)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let row = sqlx::query_with(&sql, args)
-                .fetch_optional(&mut **tx)
-                .await?;
-            Ok(row)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_optional(Stmt::with(sql, args)).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -282,7 +268,7 @@ impl Database for DbTransaction {
 
     fn inspector(&self) -> Box<dyn DbInspector> {
         Box::new(GenericInspector {
-            pool: self.pool.clone(),
+            engine: self.engine.clone(),
             db_type: self.db_type,
         })
     }
@@ -303,12 +289,11 @@ impl Database for DbTransaction {
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<u64> {
+        let stmt = Stmt::from_query(query)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let result = query.execute(&mut **tx).await?;
-            Ok(result.rows_affected())
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).execute(stmt).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -316,12 +301,11 @@ impl Database for DbTransaction {
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<Vec<AnyRow>> {
+        let stmt = Stmt::from_query(query)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let rows = query.fetch_all(&mut **tx).await?;
-            Ok(rows)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_all(stmt).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 
@@ -329,12 +313,11 @@ impl Database for DbTransaction {
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<Option<AnyRow>> {
+        let stmt = Stmt::from_query(query)?;
         let mut lock = self.tx.lock().await;
-        if let Some(ref mut tx) = *lock {
-            let row = query.fetch_optional(&mut **tx).await?;
-            Ok(row)
-        } else {
-            Err(sqlx::Error::PoolClosed)
+        match lock.as_mut() {
+            Some(tx) => Target::Tx(tx).fetch_optional(stmt).await,
+            None => Err(sqlx::Error::PoolClosed),
         }
     }
 }

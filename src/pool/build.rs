@@ -1,22 +1,14 @@
 //! Pool settings shared by the connecting and the lazy constructors.
 
 use sqlx::any::AnyPoolOptions;
-use sqlx::mysql::MySqlPoolOptions;
-use sqlx::postgres::PgPoolOptions;
-use sqlx::sqlite::SqlitePoolOptions;
+use sqlx::AnyPool;
 
-use super::{split_connections, DbPool, PoolOptions};
+use super::{DbPool, PoolOptions};
+use crate::engine::Engine;
 use crate::util::{parse_database_type, sqlite_path_from_url};
 use crate::{DatabaseType, Result};
 
-pub(super) struct Plan {
-    pub db_type: DatabaseType,
-    pub any: AnyPoolOptions,
-    pub pg: Option<PgPoolOptions>,
-    pub mysql: Option<MySqlPoolOptions>,
-    pub sqlite: Option<SqlitePoolOptions>,
-}
-
+/// Apply the shared settings to any sqlx `PoolOptions`.
 macro_rules! tuned {
     ($opts:expr, $max:expr, $min:expr, $o:expr) => {{
         let mut opts = $opts
@@ -30,20 +22,30 @@ macro_rules! tuned {
         opts
     }};
 }
+pub(super) use tuned;
+
+pub(super) struct Plan {
+    pub db_type: DatabaseType,
+    max: u32,
+    min: u32,
+    options: PoolOptions,
+}
+
+/// The error for a backend this build left out.
+pub(super) fn not_built(name: &str) -> sqlx::Error {
+    sqlx::Error::Configuration(
+        format!("toxi-db was built without the `{name}` feature, so it cannot open a {name} database").into(),
+    )
+}
 
 impl Plan {
     pub fn new(url: &str, options: &PoolOptions) -> Result<Self> {
         sqlx::any::install_default_drivers();
-        let max_conns = if url.contains(":memory:") { 1 } else { options.max_connections };
-
-        // Every supported backend has a concrete pool alongside the
-        // generic one, so the budget is always shared.
         let db_type = parse_database_type(url)?;
-        let (any_conns, concrete_conns) = split_connections(max_conns, true);
-        // min_connections is a floor, so it cannot be left above the
-        // ceiling it is now sharing.
-        let any_min = options.min_connections.min(any_conns);
-        let concrete_min = options.min_connections.min(concrete_conns);
+        // each connection to an in-memory SQLite database is a database of
+        // its own, so there can be only one
+        let max = if url.contains(":memory:") { 1 } else { options.max_connections.max(1) };
+        let min = options.min_connections.min(max);
 
         if let Some(path) = sqlite_path_from_url(url) {
             if let Some(parent) = path.parent() {
@@ -56,18 +58,59 @@ impl Plan {
             }
         }
 
-        let concrete = |want: DatabaseType| db_type == want;
-        Ok(Self {
-            db_type,
-            any: tuned!(AnyPoolOptions::new(), any_conns, any_min, options),
-            pg: concrete(DatabaseType::Postgres)
-                .then(|| tuned!(PgPoolOptions::new(), concrete_conns, concrete_min, options)),
-            mysql: concrete(DatabaseType::MySql)
-                .then(|| tuned!(MySqlPoolOptions::new(), concrete_conns, concrete_min, options)),
-            sqlite: concrete(DatabaseType::Sqlite)
-                .then(|| tuned!(SqlitePoolOptions::new(), concrete_conns, concrete_min, options)),
+        Ok(Self { db_type, max, min, options: options.clone() })
+    }
+
+    /// The `AnyPool` behind `DbPool::pool`, which opens nothing until used.
+    pub fn lazy_any(&self, url: &str) -> Result<AnyPool> {
+        lazy_any(url, &self.options, self.max)
+    }
+
+    pub async fn connect(&self, url: &str) -> Result<Engine> {
+        let o = &self.options;
+        Ok(match self.db_type {
+            #[cfg(feature = "postgres")]
+            DatabaseType::Postgres => {
+                Engine::Pg(tuned!(sqlx::postgres::PgPoolOptions::new(), self.max, self.min, o).connect(url).await?)
+            }
+            #[cfg(feature = "mysql")]
+            DatabaseType::MySql => {
+                Engine::MySql(tuned!(sqlx::mysql::MySqlPoolOptions::new(), self.max, self.min, o).connect(url).await?)
+            }
+            #[cfg(feature = "sqlite")]
+            DatabaseType::Sqlite => {
+                Engine::Sqlite(tuned!(sqlx::sqlite::SqlitePoolOptions::new(), self.max, self.min, o).connect(url).await?)
+            }
+            #[allow(unreachable_patterns)]
+            other => return Err(not_built(other.feature_name())),
         })
     }
+
+    pub fn connect_lazy(&self, url: &str) -> Result<Engine> {
+        let o = &self.options;
+        Ok(match self.db_type {
+            #[cfg(feature = "postgres")]
+            DatabaseType::Postgres => {
+                Engine::Pg(tuned!(sqlx::postgres::PgPoolOptions::new(), self.max, self.min, o).connect_lazy(url)?)
+            }
+            #[cfg(feature = "mysql")]
+            DatabaseType::MySql => {
+                Engine::MySql(tuned!(sqlx::mysql::MySqlPoolOptions::new(), self.max, self.min, o).connect_lazy(url)?)
+            }
+            #[cfg(feature = "sqlite")]
+            DatabaseType::Sqlite => {
+                Engine::Sqlite(tuned!(sqlx::sqlite::SqlitePoolOptions::new(), self.max, self.min, o).connect_lazy(url)?)
+            }
+            #[allow(unreachable_patterns)]
+            other => return Err(not_built(other.feature_name())),
+        })
+    }
+}
+
+/// A lazy `AnyPool` with no floor, so it costs nothing unless used.
+pub(super) fn lazy_any(url: &str, options: &PoolOptions, max: u32) -> Result<AnyPool> {
+    sqlx::any::install_default_drivers();
+    Ok(tuned!(AnyPoolOptions::new(), max, 0, options).connect_lazy(url)?)
 }
 
 impl DbPool {
@@ -100,11 +143,9 @@ impl DbPool {
     pub fn connect_lazy_with_options(url: &str, options: PoolOptions) -> Result<Self> {
         let plan = Plan::new(url, &options)?;
         Ok(Self {
-            pool: plan.any.connect_lazy(url)?,
+            any: plan.lazy_any(url)?,
+            engine: plan.connect_lazy(url)?,
             db_type: plan.db_type,
-            pg_pool: plan.pg.map(|o| o.connect_lazy(url)).transpose()?,
-            mysql_pool: plan.mysql.map(|o| o.connect_lazy(url)).transpose()?,
-            sqlite_pool: plan.sqlite.map(|o| o.connect_lazy(url)).transpose()?,
         })
     }
 }
@@ -117,9 +158,12 @@ mod tests {
     #[tokio::test]
     async fn lazy_opens_nothing_until_asked() {
         let db = DbPool::connect_lazy("sqlite::memory:").unwrap();
-        assert_eq!(db.pool().size(), 0);
+        let pool = db.sqlite_pool().unwrap();
+        assert_eq!(pool.size(), 0);
         db.execute("SELECT 1").await.unwrap();
-        assert_eq!(db.pool().size(), 1);
+        assert_eq!(pool.size(), 1);
+        // the AnyPool is only for code that asks for it
+        assert_eq!(db.pool().size(), 0);
     }
 
     #[tokio::test]

@@ -99,26 +99,21 @@ async fn sqlite_concrete_pool_takes_query_as() {
     assert!(db.mysql_pool().is_none());
 }
 
-/// `sqlite::memory:` gives each pool its own private database, and a
-/// `DbPool` holds two. The escape hatch therefore opens on an empty one.
-/// Point a SQLite escape hatch at a file.
+/// A `DbPool` is one pool, so the escape hatch sees the same in-memory
+/// SQLite database the query builder wrote to.
 #[tokio::test]
-async fn an_in_memory_sqlite_escape_hatch_is_a_second_database() {
+async fn an_in_memory_sqlite_escape_hatch_is_the_same_database() {
     let db = DbPool::connect("sqlite::memory:").await.expect("connect");
     reset(&db).await;
 
-    let found: std::result::Result<Vec<WidgetRow>, _> =
-        sqlx::query_as("SELECT id, name FROM byo_widgets")
-            .fetch_all(db.sqlite_pool().expect("sqlite pool"))
-            .await;
-
-    assert!(
-        found.is_err(),
-        "the concrete pool saw the table, so this note can go"
-    );
+    let found: Vec<WidgetRow> = sqlx::query_as("SELECT id, name FROM byo_widgets")
+        .fetch_all(db.sqlite_pool().expect("sqlite pool"))
+        .await
+        .expect("the table is there");
+    let _ = found;
 }
 
-/// A transaction opened through toxi-db lives on its own pool, so work done
+/// A transaction opened through toxi-db holds its own connection, so work done
 /// on the concrete pool is not inside it. Both halves are checked here so
 /// the boundary is a tested fact rather than a warning in prose.
 #[tokio::test]

@@ -38,7 +38,7 @@ The accessor for the backend you are not connected to returns `None`:
 | `postgres_pool()` | `Option<&PgPool>` |
 | `mysql_pool()` | `Option<&MySqlPool>` |
 | `sqlite_pool()` | `Option<&SqlitePool>` |
-| `pool()`, `inner()`, `as_sqlx_pool()` | `&AnyPool`, the generic one |
+| `pool()`, `inner()`, `as_sqlx_pool()` | `&AnyPool`, a separate pool for `sqlx::Any` code, opened only if used |
 
 On the concrete pool you write that backend's own SQL, with that backend's
 own placeholders: `$1` on PostgreSQL, `?` on MySQL and SQLite. Nothing is
@@ -184,9 +184,10 @@ Three things to know before you use both in one process.
 
 ### A toxi-db transaction does not cover the concrete pool
 
-`DbPool::begin_transaction` and `with_transaction` open a transaction on the
-generic pool. A statement you run on `postgres_pool()` meanwhile is on a
-different connection and is not inside it, so a rollback will not undo it.
+`DbPool::begin_transaction` and `with_transaction` hold one connection from
+the pool for the transaction. A statement you run on `postgres_pool()`
+meanwhile gets another connection and is not inside it, so a rollback will
+not undo it.
 
 Pick one per unit of work. Either stay on `DbTransaction`, which has
 `execute_sql`, `fetch_all_sql` and `fetch_one_sql` and translates for you:
@@ -220,34 +221,17 @@ async fn my_own_transaction(db: &DbPool) -> Result<(), sqlx::Error> {
 }
 ```
 
-### `sqlite::memory:` is two databases
+### One pool, one budget
 
-An in-memory SQLite database belongs to the pool that opened it. A `DbPool`
-holds two pools, so `sqlite_pool()` on a `sqlite::memory:` URL opens on an
-empty database and will not see your tables. For SQLite, use
-a file:
-
-```rust
-use toxi_db::DbPool;
-
-async fn file_backed(dir: &std::path::Path) -> toxi_db::Result<DbPool> {
-    let url = format!("sqlite://{}", dir.join("app.db").display());
-    DbPool::connect(&url).await
-}
-```
-
-PostgreSQL and MySQL have no such split: both pools reach the same server.
-
-### The connection budget is shared
-
-`PoolOptions::max_connections` is the total the `DbPool` will open against
-the server, not a figure per pool. It is divided between the generic pool
-and the concrete one, so a `max_connections` of 10 means 10 connections, not
-20. The single exception is a `max_connections` of 1, where each pool gets
-one, because a pool of zero cannot connect.
-
-If you run a lot of your own queries on the backend pool, raise
+The query builder, the models and the pool `postgres_pool()` (or
+`mysql_pool()`, `sqlite_pool()`) returns are the same pool. A
+`sqlite::memory:` database is therefore the same database through either,
+and `PoolOptions::max_connections` is the number of connections the server
+sees. If you run a lot of your own queries on the backend pool, raise
 `max_connections` to suit.
+
+To give toxi-db a pool you built yourself, use `DbPool::from_pg_pool`,
+`from_mysql_pool` or `from_sqlite_pool`.
 
 ## Implementing `Database` yourself
 

@@ -117,6 +117,7 @@ pub mod cache;
 pub use cache::QueryCache;
 
 mod database;
+mod engine;
 mod error;
 mod filter;
 mod inspector;

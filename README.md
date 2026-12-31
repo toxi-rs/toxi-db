@@ -171,7 +171,20 @@ Your sqlx must be a 0.8 release so both sides share one sqlx. See
 
 | Flag | Default | What it adds |
 | --- | --- | --- |
+| `postgres` | on | the PostgreSQL driver |
+| `mysql` | on | the MySQL driver |
+| `sqlite` | on | the SQLite driver (builds the bundled SQLite C library) |
 | `sqlx-full` | off | `sqlx::query!`, `sqlx::query_as!` and `sqlx::migrate!` through the `toxi_db::sqlx` re-export |
+
+To build only the driver you use:
+
+```toml
+toxi-db = { version = "4", default-features = false, features = ["postgres"] }
+```
+
+A URL for a backend that was left out is a `sqlx::Error::Configuration`
+saying which feature to turn on, and the accessor for its pool
+(`sqlite_pool()` and so on) is not there.
 
 ## Docs
 

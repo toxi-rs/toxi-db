@@ -28,8 +28,7 @@ The URL scheme picks the backend: `postgres://`, `postgresql://`,
 
 Defaults are 10 max connections, 0 min, a 30 second connect timeout, a 10
 minute idle timeout and no retries. `with_retries(n, delay)` adds `n`
-retries after the first attempt, sleeping `delay` between them; it applies
-to the generic pool.
+retries after the first attempt, sleeping `delay` between them.
 
 For a SQLite file URL, the parent directory is created and the file is
 touched if it is not there, so a first run does not fail on a missing path.
@@ -64,13 +63,54 @@ a round trip before it is handed out, so one the server dropped is replaced
 instead of failing a query. Turning it off saves that round trip on every
 query.
 
+### Connect options and existing pools
+
+A URL cannot say everything: a root certificate held in memory, different
+TLS settings per host, a startup parameter PgBouncer rejects. Build the
+sqlx connect options yourself and hand them over, or wrap a pool you
+already have:
+
+```rust,no_run
+use sqlx::postgres::{PgConnectOptions, PgSslMode};
+use toxi_db::{DbPool, PoolOptions};
+
+async fn connect() -> toxi_db::Result<DbPool> {
+    let connect = PgConnectOptions::new()
+        .host("db.internal")
+        .username("app")
+        .database("app")
+        .ssl_mode(PgSslMode::VerifyFull)
+        .ssl_root_cert_from_pem(std::fs::read("/etc/ssl/db-ca.pem")?)
+        .extra_float_digits(None); // not sent, for PgBouncer
+    DbPool::from_pg_options(connect, PoolOptions::default()).await
+}
+
+async fn wrap(pool: sqlx::PgPool) -> toxi_db::Result<DbPool> {
+    DbPool::from_pg_pool(pool)
+}
+```
+
+| Backend | From connect options | Around a pool |
+|---|---|---|
+| PostgreSQL | `from_pg_options(PgConnectOptions, PoolOptions)` | `from_pg_pool(PgPool)` |
+| MySQL | `from_mysql_options(MySqlConnectOptions, PoolOptions)` | `from_mysql_pool(MySqlPool)` |
+| SQLite | `from_sqlite_options(SqliteConnectOptions, PoolOptions)` | `from_sqlite_pool(SqlitePool)` |
+
+The query builder, models, transactions and `postgres_pool()` (or the
+MySQL and SQLite ones) then all use that one pool. Wrapping a pool keeps
+its own settings, `max_connections` included.
+
 ### The connection budget
 
-`max_connections` is the total a `DbPool` opens against the server. It is
-shared between the generic pool the ORM uses and the backend pool behind
-`postgres_pool()` and friends, so 20 means 20 connections in all. With a
-value of 1, each of the two pools gets one connection. A `:memory:` URL
-always uses 1.
+`max_connections` is the most connections a `DbPool` opens against the
+server. The query builder, the models, transactions and the pool behind
+`postgres_pool()` and friends all share one pool, so 20 means 20. A
+`:memory:` SQLite database always uses 1, since each connection to it would
+be a database of its own.
+
+`pool()`, `inner()` and `as_sqlx_pool()` return an sqlx `AnyPool` for code
+written against `sqlx::Any`. It is a separate pool that opens nothing until
+you use it; prefer the backend pool.
 
 ## Transactions
 

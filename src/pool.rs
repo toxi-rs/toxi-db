@@ -1,18 +1,23 @@
-//! Connection pool wrapper over sqlx's `Any` pool, with concrete per-backend
-//! pools kept alongside it as an escape hatch.
+//! The connection pool: one sqlx pool for the backend, which the query
+//! builder, the models and the escape hatches all share.
 
+use crate::engine::{Engine, Stmt, Target};
 use crate::inspector::GenericInspector;
 use crate::{dialect, Database, DatabaseType, DbInspector, DbTransaction, Result, SqlQuery};
 use async_trait::async_trait;
 use sqlx::any::AnyRow;
+#[cfg(feature = "mysql")]
 use sqlx::mysql::MySqlPool;
+#[cfg(feature = "postgres")]
 use sqlx::postgres::{PgPool, PgRow};
+#[cfg(feature = "sqlite")]
 use sqlx::sqlite::SqlitePool;
 use sqlx::AnyPool;
 use std::future::Future;
 use std::sync::Arc;
 
 mod build;
+mod from;
 use tokio::sync::Mutex;
 
 /// Connection pool configuration
@@ -59,31 +64,18 @@ impl PoolOptions {
 }
 
 
-/// Divide the configured ceiling between the generic pool and the
-/// concrete one, so the number a caller sets is the number of connections
-/// the server sees.
-///
-/// Returns `(generic, concrete)`. With no concrete pool the generic one
-/// gets all of it. A ceiling of 1 gives each pool 1, because a pool of
-/// zero cannot connect at all.
-fn split_connections(max_conns: u32, has_concrete: bool) -> (u32, u32) {
-    if !has_concrete {
-        return (max_conns.max(1), 0);
-    }
-    let concrete = (max_conns / 2).max(1);
-    let generic = max_conns.saturating_sub(concrete).max(1);
-    (generic, concrete)
-}
-
 /// Database connection pool wrapper
+///
+/// One sqlx pool for the backend: the query builder, the models and
+/// [`postgres_pool`](Self::postgres_pool) (or the MySQL and SQLite ones)
+/// all draw from it, so `max_connections` is the number of connections
+/// the server sees.
 #[derive(Clone, Debug)]
 pub struct DbPool {
-    pool: AnyPool,
+    /// Opened only if someone asks for it through `pool()`.
+    any: AnyPool,
+    engine: Engine,
     db_type: DatabaseType,
-    // Concrete pools for escape hatches (enables query_as with FromRow)
-    pg_pool: Option<PgPool>,
-    mysql_pool: Option<MySqlPool>,
-    sqlite_pool: Option<SqlitePool>,
 }
 
 impl DbPool {
@@ -94,71 +86,53 @@ impl DbPool {
 
     /// Connect to a database using a URL with custom options
     ///
-    /// `max_connections` is the total this pool will ever open against the
-    /// server, not a per-pool figure. A `DbPool` holds two sqlx pools, the
-    /// generic one the query builder runs on and a concrete one behind
-    /// `pg_pool` and friends for `query_as` with
-    /// `FromRow`, and the budget is split between them. The one exception
-    /// is a `max_connections` of 1, where each gets one, because a pool of
-    /// zero cannot connect.
+    /// `max_connections` is the most connections the pool opens against
+    /// the server. The query builder, the models and the concrete pool
+    /// behind [`postgres_pool`](Self::postgres_pool) and friends share it.
     pub async fn connect_with_options(url: &str, options: PoolOptions) -> Result<Self> {
         let plan = build::Plan::new(url, &options)?;
-        let pg_pool = match plan.pg {
-            Some(opts) => Some(opts.connect(url).await?),
-            None => None,
-        };
-        let mysql_pool = match plan.mysql {
-            Some(opts) => Some(opts.connect(url).await?),
-            None => None,
-        };
-        let sqlite_pool = match plan.sqlite {
-            Some(opts) => Some(opts.connect(url).await?),
-            None => None,
-        };
-
-        // Attempt connection with retries
+        let any = plan.lazy_any(url)?;
         let mut last_error = None;
-        let max_attempts = options.connect_retries + 1; // +1 for the initial attempt
-
-        for attempt in 0..max_attempts {
-            match plan.any.clone().connect(url).await {
-                Ok(any_pool) => {
-                    return Ok(Self {
-                        pool: any_pool,
-                        db_type: plan.db_type,
-                        pg_pool,
-                        mysql_pool,
-                        sqlite_pool,
-                    });
+        for attempt in 0..=options.connect_retries {
+            match plan.connect(url).await {
+                Ok(engine) => {
+                    return Ok(Self { any, engine, db_type: plan.db_type });
                 }
                 Err(e) => {
                     last_error = Some(e);
                     if attempt < options.connect_retries {
-                        // Wait before retry
                         tokio::time::sleep(options.connect_retry_delay).await;
                     }
                 }
             }
         }
-
         Err(last_error.unwrap_or_else(|| {
             sqlx::Error::Configuration("Connection failed after all retries".into())
         }))
     }
 
-    /// Get a reference to the underlying `AnyPool`
+    /// An sqlx `AnyPool` on the same database, for code written against
+    /// `sqlx::Any`.
+    ///
+    /// It is a separate pool that opens nothing until you run something on
+    /// it, and it does not count toward `max_connections` of the main
+    /// pool, which the query builder and models use. Prefer
+    /// [`postgres_pool`](Self::postgres_pool) (or the MySQL and SQLite
+    /// ones). A pool built from connect options or an existing pool gets
+    /// its `AnyPool` from the options as a URL, which leaves out settings a
+    /// URL cannot hold.
     pub fn pool(&self) -> &AnyPool {
-        &self.pool
+        &self.any
     }
 
     /// Get a reference to the underlying `AnyPool` (alias for [`pool`](Self::pool))
     pub fn as_sqlx_pool(&self) -> &AnyPool {
-        &self.pool
+        &self.any
     }
 
     /// Get a reference to the underlying `AnyPool` (alias for [`pool`](Self::pool))
     pub fn inner(&self) -> &AnyPool {
-        &self.pool
+        &self.any
     }
 
     // ==========================================
@@ -172,10 +146,10 @@ impl DbPool {
     /// `$1` placeholders and whatever vendor features you want, and hand it
     /// to `sqlx::query_as` or to any ORM that adopts an sqlx pool.
     ///
-    /// It is a second pool alongside the generic one, sharing the
-    /// `max_connections` budget. A transaction begun through
-    /// [`begin_transaction`](Database::begin_transaction) runs on the
-    /// generic pool and does not cover work done here.
+    /// It is the same pool the query builder runs on. A transaction begun
+    /// through [`begin_transaction`](Database::begin_transaction) holds its
+    /// own connection from it, so work done here outside that transaction
+    /// is not covered by it.
     ///
     /// ```rust
     /// use sqlx::FromRow;
@@ -197,20 +171,35 @@ impl DbPool {
     /// # Ok(())
     /// # }
     /// ```
+    #[cfg(feature = "postgres")]
     pub fn postgres_pool(&self) -> Option<&PgPool> {
-        self.pg_pool.as_ref()
+        match &self.engine {
+            Engine::Pg(p) => Some(p),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
     }
 
     /// Get the underlying MySQL pool when connected to MySQL.
     /// Returns `None` if the database is PostgreSQL or SQLite.
+    #[cfg(feature = "mysql")]
     pub fn mysql_pool(&self) -> Option<&MySqlPool> {
-        self.mysql_pool.as_ref()
+        match &self.engine {
+            Engine::MySql(p) => Some(p),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
     }
 
     /// Get the underlying SQLite pool when connected to SQLite.
     /// Returns `None` if the database is PostgreSQL or MySQL.
+    #[cfg(feature = "sqlite")]
     pub fn sqlite_pool(&self) -> Option<&SqlitePool> {
-        self.sqlite_pool.as_ref()
+        match &self.engine {
+            Engine::Sqlite(p) => Some(p),
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
     }
 
     // ==========================================
@@ -243,6 +232,7 @@ impl DbPool {
     /// # Ok(())
     /// # }
     /// ```
+    #[cfg(feature = "postgres")]
     pub async fn fetch_all_as<T, F>(&self, sql: &str, binder: F) -> Result<Vec<T>>
     where
         T: for<'r> sqlx::FromRow<'r, PgRow> + Send + Unpin,
@@ -257,6 +247,7 @@ impl DbPool {
 
     /// Fetch one row as a typed struct using the concrete PostgreSQL pool.
     /// Returns `None` if no rows match.
+    #[cfg(feature = "postgres")]
     pub async fn fetch_optional_as<T, F>(&self, sql: &str, binder: F) -> Result<Option<T>>
     where
         T: for<'r> sqlx::FromRow<'r, PgRow> + Send + Unpin,
@@ -270,6 +261,7 @@ impl DbPool {
     }
 
     /// Fetch one row as a typed struct, or return an error if no rows match.
+    #[cfg(feature = "postgres")]
     pub async fn fetch_one_as<T, F>(&self, sql: &str, binder: F) -> Result<T>
     where
         T: for<'r> sqlx::FromRow<'r, PgRow> + Send + Unpin,
@@ -308,117 +300,73 @@ impl Database for DbPool {
 
     async fn execute(&self, query: &str) -> Result<u64> {
         let sql = dialect::translate(query, self.db_type);
-        let result = sqlx::query(&sql).execute(&self.pool).await?;
-        Ok(result.rows_affected())
+        Target::Pool(&self.engine).execute(Stmt::plain(sql)).await
     }
 
     async fn query(&self, query: &str) -> Result<Vec<AnyRow>> {
         let sql = dialect::translate(query, self.db_type);
-        let rows = sqlx::query(&sql).fetch_all(&self.pool).await?;
-        Ok(rows)
+        Target::Pool(&self.engine).fetch_all(Stmt::plain(sql)).await
     }
 
     async fn query_one(&self, query: &str) -> Result<Option<AnyRow>> {
         let sql = dialect::translate(query, self.db_type);
-        let row = sqlx::query(&sql).fetch_optional(&self.pool).await?;
-        Ok(row)
+        Target::Pool(&self.engine).fetch_optional(Stmt::plain(sql)).await
     }
 
     async fn ping(&self) -> Result<()> {
-        sqlx::query("SELECT 1").execute(&self.pool).await?;
+        Target::Pool(&self.engine).execute(Stmt::plain("SELECT 1")).await?;
         Ok(())
     }
 
     async fn begin_transaction(&self) -> Result<DbTransaction> {
-        let tx = self.pool.begin().await?;
+        let tx = self.engine.begin().await?;
         Ok(DbTransaction {
             tx: Arc::new(Mutex::new(Some(tx))),
-            pool: self.pool.clone(),
+            engine: self.engine.clone(),
             db_type: self.db_type,
         })
     }
 
     async fn execute_sql(&self, query: SqlQuery<'_>) -> Result<u64> {
         let (sql, args) = query.into_parts(self.db_type)?;
-        let result = sqlx::query_with(&sql, args).execute(&self.pool).await?;
-        Ok(result.rows_affected())
+        Target::Pool(&self.engine).execute(Stmt::with(sql, args)).await
     }
 
     async fn fetch_all_sql(&self, query: SqlQuery<'_>) -> Result<Vec<AnyRow>> {
         let (sql, args) = query.into_parts(self.db_type)?;
-        let rows = sqlx::query_with(&sql, args).fetch_all(&self.pool).await?;
-        Ok(rows)
+        Target::Pool(&self.engine).fetch_all(Stmt::with(sql, args)).await
     }
 
     async fn fetch_one_sql(&self, query: SqlQuery<'_>) -> Result<Option<AnyRow>> {
         let (sql, args) = query.into_parts(self.db_type)?;
-        let row = sqlx::query_with(&sql, args)
-            .fetch_optional(&self.pool)
-            .await?;
-        Ok(row)
+        Target::Pool(&self.engine).fetch_optional(Stmt::with(sql, args)).await
     }
 
     async fn execute_query<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<u64> {
-        let result = query.execute(&self.pool).await?;
-        Ok(result.rows_affected())
+        Target::Pool(&self.engine).execute(Stmt::from_query(query)?).await
     }
 
     async fn fetch_all<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<Vec<AnyRow>> {
-        let rows = query.fetch_all(&self.pool).await?;
-        Ok(rows)
+        Target::Pool(&self.engine).fetch_all(Stmt::from_query(query)?).await
     }
 
     async fn fetch_one<'q>(
         &self,
         query: sqlx::query::Query<'q, sqlx::Any, sqlx::any::AnyArguments<'q>>,
     ) -> Result<Option<AnyRow>> {
-        let row = query.fetch_optional(&self.pool).await?;
-        Ok(row)
+        Target::Pool(&self.engine).fetch_optional(Stmt::from_query(query)?).await
     }
 
     fn inspector(&self) -> Box<dyn DbInspector> {
         Box::new(GenericInspector {
-            pool: self.pool.clone(),
+            engine: self.engine.clone(),
             db_type: self.db_type,
         })
-    }
-}
-
-#[cfg(test)]
-mod budget_tests {
-    use super::split_connections;
-
-    /// A `DbPool` holds two sqlx pools. The number the caller configured
-    /// has to be what the database server sees, or a pool of 10 opens 20
-    /// and the server's own limit is hit at half the expected load.
-    #[test]
-    fn the_configured_ceiling_is_the_total() {
-        for max in [2u32, 4, 10, 25, 100] {
-            let (generic, concrete) = split_connections(max, true);
-            assert_eq!(
-                generic + concrete,
-                max,
-                "a ceiling of {max} became {generic} + {concrete}"
-            );
-            assert!(generic >= 1 && concrete >= 1);
-        }
-    }
-
-    /// Neither pool can be zero, so one connection means one each. That is
-    /// the only case where the total is above what was asked for.
-    #[test]
-    fn one_connection_gives_each_pool_one() {
-        assert_eq!(split_connections(1, true), (1, 1));
-    }
-
-    #[test]
-    fn without_a_concrete_pool_the_generic_one_gets_it_all() {
-        assert_eq!(split_connections(10, false), (10, 0));
     }
 }

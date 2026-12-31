@@ -31,9 +31,6 @@ serde_json = "1.0.145"
 sqlx = { version = "0.8.2", default-features = false, features = [
     "runtime-tokio",
     "tls-rustls-ring-native-roots",
-    "postgres",
-    "mysql",
-    "sqlite",
     "any",
     "derive",
     "chrono",
@@ -56,7 +53,13 @@ diesel = { version = "2.4", features = ["sqlite", "r2d2"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 
 [features]
-default = []
+# All three drivers, as before. A Postgres-only app can build just its own:
+# default-features = false, features = ["postgres"].
+default = ["postgres", "mysql", "sqlite"]
+postgres = ["sqlx/postgres"]
+mysql = ["sqlx/mysql"]
+# Builds the bundled SQLite C library.
+sqlite = ["sqlx/sqlite"]
 # sqlx::query! and friends, and sqlx::migrate!. Compile-time SQL checking
 # is the heaviest part of sqlx to build.
 sqlx-full = ["sqlx/macros", "sqlx/migrate"]

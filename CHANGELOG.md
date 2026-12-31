@@ -6,6 +6,10 @@ which remains the full documentation hub.
 
 ## Unreleased
 
+### Changed
+
+- A `DbPool` is one pool: the query builder, models, transactions and `postgres_pool()` (or `mysql_pool()`, `sqlite_pool()`) share it, so `max_connections` is what the query builder gets and what the server sees, and a `sqlite::memory:` database is the same through all of them. `pool()` still returns an `AnyPool`, now one that opens connections only if you use it.
+
 ### Fixed
 
 - `TableSchema::to_create_sql`, and so `toxi make-migrations`, writes an integer primary key on SQLite as `INTEGER PRIMARY KEY AUTOINCREMENT`, the only spelling SQLite accepts with `AUTOINCREMENT`.
@@ -13,6 +17,8 @@ which remains the full documentation hub.
 
 ### Added
 
+- `DbPool::from_pg_options`, `from_mysql_options` and `from_sqlite_options` take sqlx connect options, for settings a URL cannot hold: per-host TLS, an in-memory root certificate, startup parameters to leave out for PgBouncer. `from_pg_pool`, `from_mysql_pool` and `from_sqlite_pool` wrap a pool you already have.
+- `postgres`, `mysql` and `sqlite` features, all on by default. Turn off default features and pick one to build only that driver (SQLite's bundled C library included).
 - `split_statements`, the splitter migrations use, for running a SQL file yourself.
 - `toxi_db::FromRow`, a derive for models that needs no sqlx dependency in your crate: `#[derive(Model, FromRow)]` with `use toxi_db::{FromRow, Model}`. Needs toxi-macros 4.0.1.
 

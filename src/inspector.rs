@@ -2,7 +2,8 @@
 
 use crate::{ColumnSchema, ColumnType, DatabaseType, Result, TableSchema};
 use async_trait::async_trait;
-use sqlx::AnyPool;
+use crate::engine::{Engine, Stmt, Target};
+use sqlx::Arguments;
 
 /// Trait for inspecting database schema
 #[async_trait]
@@ -14,8 +15,15 @@ pub trait DbInspector: Send + Sync {
     async fn list_tables(&self) -> Result<Vec<String>>;
 }
 
+/// A statement with the table name as its one argument.
+fn named<'q>(sql: &str, table: &'q str) -> Result<Stmt<'q>> {
+    let mut args = sqlx::any::AnyArguments::default();
+    args.add(table).map_err(sqlx::Error::Encode)?;
+    Ok(Stmt::with(sql, args))
+}
+
 pub(crate) struct GenericInspector {
-    pub(crate) pool: AnyPool,
+    pub(crate) engine: Engine,
     pub(crate) db_type: DatabaseType,
 }
 
@@ -28,7 +36,7 @@ impl DbInspector for GenericInspector {
             DatabaseType::Sqlite => "SELECT name FROM sqlite_master WHERE type='table' AND name != '_migrations' AND name != 'sqlite_sequence'",
         };
         
-        let rows = sqlx::query(sql).fetch_all(&self.pool).await?;
+        let rows = Target::Pool(&self.engine).fetch_all(Stmt::plain(sql)).await?;
         let mut tables = Vec::new();
         for row in rows {
             use sqlx::Row;
@@ -45,7 +53,7 @@ impl DbInspector for GenericInspector {
                 // PRAGMA takes no bind parameters, but the table-valued form of
                 // it does, so the name never reaches the statement text.
                 let sql = r#"SELECT name, type, "notnull", pk FROM pragma_table_info(?)"#;
-                let rows = sqlx::query(sql).bind(table_name).fetch_all(&self.pool).await?;
+                let rows = Target::Pool(&self.engine).fetch_all(named(sql, table_name)?).await?;
                 if rows.is_empty() { return Ok(None); }
                 
                 let mut columns = Vec::new();
@@ -84,10 +92,7 @@ impl DbInspector for GenericInspector {
                          WHERE table_name = $1 AND table_schema = current_schema()"
                     }
                 };
-                let rows = sqlx::query(sql)
-                    .bind(table_name)
-                    .fetch_all(&self.pool)
-                    .await?;
+                let rows = Target::Pool(&self.engine).fetch_all(named(sql, table_name)?).await?;
                 if rows.is_empty() { return Ok(None); }
 
                 let mut columns = Vec::new();
